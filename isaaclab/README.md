@@ -1,20 +1,45 @@
 # isaaclab (projet Leo)
 
-Squelette du dépôt Isaac Lab de Leo : l'environnement de simulation du bras robot. Aucun code n'est écrit ; les fichiers sont des placeholders vides.
-La forme reprend l'exemple `direct/quadcopter` d'Isaac Lab (un dossier de tâche + `agents/` + fichier d'environnement + asset du robot), adaptée au nommage d'Isaac Lab 2.x/3.x (`isaaclab_*` au lieu de `omni.isaac.lab_*`).
+Environnements de simulation du bras peintre, sous forme de projet externe Isaac Lab 3 (structure
+produite par `isaaclab --new`). Les tâches sont découvertes par la commande `isaaclab` via le point
+d'entrée `isaaclab.tasks` du `pyproject.toml` : pas de script `train.py`/`play.py` à maintenir.
 
-## Version cible
-- Isaac Lab 3.0.0 (dernière release, 20 oct. 2026) avec Isaac Sim 6.2, Python 3.12, PyTorch 2.11 / CUDA 13.0.
-- Windows 11 supporté. Driver NVIDIA recommandé par la doc Isaac Sim : 595.97 (Windows).
-- RTX 5070 (Blackwell) : compatible côté CUDA/PyTorch (Blackwell supporté depuis Isaac Lab 2.2 / Isaac Sim 5.0), mais 12 Go de VRAM sont sous le minimum documenté (RTX 4080, 16 Go) et des crashs GUI ont été rapportés avec certains drivers récents. À valider par un test réel.
+## Version
+- Isaac Lab 3.x (`isaaclab` 28.0.1) avec Isaac Sim 6.2, Python 3.12, PyTorch 2.11 / CUDA 13.0.
+- Installation locale : clone dans `C:\il_test\IsaacLab`, venv `C:\il_test\env_isaaclab`.
+- Moteur physique par défaut : Newton / MuJoCo-Warp (preset `newton_mjwarp`). La tâche Lift
+  définit aussi des presets PhysX, non testés ici.
+- RTX 5070, 12 Go : sous le minimum documenté (16 Go). Tester la mémoire avant d'augmenter `--num_envs`.
 
 ## Contenu
 | Chemin | Rôle |
 |---|---|
-| `source/leo_assets/` | Extension « assets » : définit le robot (articulations, actionneurs, limites, pose initiale) dans `leo_assets/leo_arm.py` (équivalent de `quadcopter.py`) ; `data/` contient USD/URDF/meshes. |
-| `source/leo_tasks/` | Extension « tâches » : environnements RL enregistrés auprès de gymnasium. |
-| `source/leo_tasks/leo_tasks/direct/leo_arm/` | La tâche, en workflow *direct* : `leo_arm_env.py` contient la config et la classe d'environnement (scène, observations, actions, récompenses, resets) ; `__init__.py` enregistre l'ID gym. |
-| `.../leo_arm/agents/` | Configs d'entraînement par bibliothèque RL : `rsl_rl_ppo_cfg.py`, `skrl_ppo_cfg.yaml`, `rl_games_ppo_cfg.yaml`. |
-| `config/extension.toml`, `docs/CHANGELOG.rst`, `pyproject.toml` | Métadonnées, historique des versions et packaging de chaque extension. |
-| `test/` | Tests de chaque extension (création de l'env, pas de simulation, déterminisme). |
-| `scripts/` | `train.py` et `play.py` : lanceurs d'entraînement et de relecture. |
+| `pyproject.toml` | Package `leo`, point d'entrée `isaaclab.tasks` qui enregistre les tâches. |
+| `src/leo/tasks/` | Tâches, une famille par dossier. |
+| `src/leo/tasks/brush/config/franka/env_cfg.py` | Tâche `Leo-Brush-Franka` : scène, objets, cibles. Hérite de la tâche Lift Franka d'Isaac Lab. |
+| `src/leo/tasks/brush/config/franka/agents/` | Configuration PPO (RSL-RL). |
+| `tests/` | Tests sans simulateur (enregistrement des tâches). |
+
+## Tâche `Leo-Brush-Franka`
+Un Franka Panda saisit un pinceau au-dessus d'une table de taille finie et l'amène à une position
+cible tirée au-dessus de la palette. Le pinceau est un corps rigide (manche en capsule, sans poils
+simulés) ; la palette est un obstacle statique. Un curriculum part de l'apesanteur (le pinceau
+flotte) et réintroduit la gravité au fil des succès, jusqu'à ramasser le pinceau tombé sur la table.
+Tout le reste (observations, actions, récompenses, resets, curriculum) vient de la tâche Lift Franka
+d'Isaac Lab : voir `dali-rl/CONTRACTS.md` et `dali-rl/docs/brush_v0.md`.
+
+## Commandes (PowerShell)
+```powershell
+# installation (une fois, dans le venv d'Isaac Lab)
+C:\il_test\env_isaaclab\Scripts\python.exe -m pip install --no-deps -e isaaclab
+
+# tests
+cd isaaclab; C:\il_test\env_isaaclab\Scripts\python.exe -m pytest
+
+# entraînement, lancé depuis le dossier du run (les logs vont dans ./logs/rsl_rl/brush_franka/)
+$env:OMNI_KIT_ACCEPT_EULA = "yes"
+C:\il_test\env_isaaclab\Scripts\isaaclab.exe train --rl_library rsl_rl --task Leo-Brush-Franka --num_envs 256 --max_iterations 10 --run_name smoke
+
+# relecture d'un checkpoint avec visualisation
+C:\il_test\env_isaaclab\Scripts\isaaclab.exe play --rl_library rsl_rl --task Leo-Brush-Franka --num_envs 16 --checkpoint <chemin>\model_<n>.pt --viz kit
+```

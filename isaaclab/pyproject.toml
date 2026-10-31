@@ -1,0 +1,36 @@
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "leo"
+version = "0.1.0"
+description = "Isaac Lab environments for the Leo painting arm."
+readme = "README.md"
+authors = [{ name = "Aymeric" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "isaaclab",
+    "isaaclab-rl",
+    "isaaclab-tasks",
+]
+
+[project.entry-points."isaaclab.tasks"]
+leo = "leo.tasks"
+
+[tool.uv.build-backend]
+module-name = "leo"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/__init__.py" = ["F401", "F403"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

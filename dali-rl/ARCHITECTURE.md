@@ -69,5 +69,6 @@ Côté **apprentissage** (hypothèse d'après le nom : l'agent). Algorithmes RL 
 `scripts/` → `dali` et `isaacbrush` → (Isaac Lab, PyTorch). `dali` et `isaacbrush` ne s'importent pas mutuellement directement ; ils se rencontrent via le contrat d'environnement.
 
 ## Points à confirmer
+- Les environnements Isaac Lab (scène, tâche, termes MDP) vivent dans `../isaaclab/` (package `leo`, tâche `Leo-Brush-Franka`) et l'entraînement passe par la commande `isaaclab train`. Le rôle de `isaacbrush` (et celui de `dali` tant qu'on utilise le PPO de RSL-RL) reste à définir.
 - Le rôle exact de `isaacbrush` et `dali` est déduit de leur nom ; à corriger si leur découpage prévu est différent.
 - Les dossiers vides contiennent un fichier `.gitkeep` pour être conservés par git ; à supprimer dès qu'ils contiennent un vrai fichier.

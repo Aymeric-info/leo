@@ -13,12 +13,14 @@ planner choosing the next stroke, low-level RL policy turning a target stroke in
 
 - `dali-rl/` — RL training repo: `packages/isaacbrush` (environment side), `packages/dali`
   (learning side), plus `scripts/`, `tools/`, `tests/`, `notebooks/`, `docs/`, `outputs/`.
-- `isaaclab/` — Isaac Lab extensions for the arm: `leo_assets` (robot definition) and `leo_tasks`
-  (gym-registered tasks, `direct` workflow, one folder per task with its `agents/` configs).
+- `isaaclab/` — Isaac Lab 3 external project (layout of `isaaclab --new`): package `leo`, tasks
+  under `src/leo/tasks/<family>/config/<robot>/` (manager-based workflow, `agents/` configs),
+  discovered by the `isaaclab` CLI through the `isaaclab.tasks` entry point. Tasks build on the
+  maintained Isaac Lab tasks (`isaaclab_tasks.core.*`) and override only what differs.
 - `rembrandt-vision/` — photo → caricature model.
 
-Everything is still a skeleton: empty files are placeholders, not omissions. One mechanism per
-idea; what is not used is deleted, not kept "just in case".
+Outside `isaaclab/`, everything is still a skeleton: empty files are placeholders, not omissions.
+One mechanism per idea; what is not used is deleted, not kept "just in case".
 
 ## Conventions
 
@@ -38,8 +40,7 @@ idea; what is not used is deleted, not kept "just in case".
   `notebooks/` are throwaway: anything that becomes stable moves into `packages/`.
 - Config lives in `cfg/` (or the Isaac Lab config classes), not hard-coded in sources.
 - A package's tests run without the rest of the repo; cross-package and contract tests go in
-  `dali-rl/tests/`. Each Isaac Lab extension keeps its `docs/CHANGELOG.rst` and `config/extension.toml`
-  version in sync with its changes.
+  `dali-rl/tests/`.
 - Runs: one run = one dated, named subfolder of `dali-rl/outputs/` holding the resolved config,
   checkpoints and logs; `outputs/` is never versioned. An ablation or test run is named as such
   (`<date>_exp_<name>`). A diagnostic script written for one experiment lives in that run's
@@ -48,14 +49,24 @@ idea; what is not used is deleted, not kept "just in case".
   docs, no run history — a one-line "what it is" per function is enough.
 - Update `dali-rl/ARCHITECTURE.md` whenever a structuring module is added. Delete a folder's
   `.gitkeep` once it holds a real file.
-- Open point: the split between `dali-rl/packages/isaacbrush` and `isaaclab/source/leo_tasks`
-  (both touch the Isaac Lab environment) is not decided — ask before putting environment code in
-  either.
+- Isaac Lab environment code (scene, task, MDP terms) lives in `isaaclab/`.
+  `dali-rl/packages/isaacbrush` has no role yet — ask before putting code there.
+- Isaac Lab 3 differs from older docs and examples: before using an Isaac Lab API, read the
+  current source or the skills in `C:\il_test\IsaacLab\skills\` (e.g. `create-environments`,
+  `plan-manipulation-tasks`, `train-rl-agents`).
 
 ## Running
 
-- Host: Windows 11 (PowerShell), RTX 5070 12 GB. Target stack: Isaac Lab 3.0.0, Isaac Sim 6.2,
-  Python 3.12, PyTorch 2.11 / CUDA 13.0. 12 GB VRAM is below the documented minimum, so keep
-  parallel-env counts and rendering settings conservative until tested.
-- No install, train, play or test command is fixed yet. When one is, record it here and in
-  `dali-rl/README.md`; do not invent commands in the meantime.
+- Host: Windows 11 (PowerShell), RTX 5070 12 GB. Stack: Isaac Lab 3.x source checkout in
+  `C:\il_test\IsaacLab`, venv `C:\il_test\env_isaaclab` (Python 3.12, Isaac Sim 6.2 pip,
+  PyTorch 2.11 / CUDA 13.0). Default physics backend: Newton / MuJoCo-Warp. 12 GB VRAM is below
+  the documented minimum, so keep parallel-env counts and rendering settings conservative.
+- `$py = "C:\il_test\env_isaaclab\Scripts\python.exe"`; `$il = "C:\il_test\env_isaaclab\Scripts\isaaclab.exe"`.
+  - Install `leo` (once): `& $py -m pip install --no-deps -e isaaclab`.
+  - Tests: from `isaaclab/`, `& $py -m pytest`.
+  - Train: set `$env:OMNI_KIT_ACCEPT_EULA = "yes"`, `cd` into the run folder
+    `dali-rl/outputs/<date>_<name>` (logs land in `./logs/rsl_rl/<experiment>/`), then
+    `& $il train --rl_library rsl_rl --task Leo-Brush-Franka --num_envs <n> --max_iterations <n> --run_name <name>`.
+  - Play: `& $il play --rl_library rsl_rl --task Leo-Brush-Franka --num_envs 16 --checkpoint <path>\model_<n>.pt --viz kit`.
+- Isaac Sim's first launch and every environment build take minutes (shader and Warp kernel
+  compilation, reset-bank prefill); run long commands in the background.
