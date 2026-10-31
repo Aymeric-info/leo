@@ -16,17 +16,22 @@ d'entrée `isaaclab.tasks` du `pyproject.toml` : pas de script `train.py`/`play.
 |---|---|
 | `pyproject.toml` | Package `leo`, point d'entrée `isaaclab.tasks` qui enregistre les tâches. |
 | `src/leo/tasks/` | Tâches, une famille par dossier. |
-| `src/leo/tasks/brush/config/franka/env_cfg.py` | Tâche `Leo-Brush-Franka` : scène, objets, cibles. Hérite de la tâche Lift Franka d'Isaac Lab. |
+| `src/leo/tasks/brush/config/franka/env_cfg.py` | Tâche `Leo-Brush-Franka` : scène, objets, départs, cibles. Hérite de la tâche Lift Franka d'Isaac Lab. |
 | `src/leo/tasks/brush/config/franka/agents/` | Configuration PPO (RSL-RL). |
-| `tests/` | Tests sans simulateur (enregistrement des tâches). |
+| `src/leo/tasks/brush/mdp/` | Termes propres à la tâche : disposition de la table et départ couché (`events.py`), cible qui suit la palette (`commands.py`). |
+| `src/leo/tasks/brush/compound.py` | Spawner d'objets faits de plusieurs formes sous un même corps rigide (palette, bocal creux). |
+| `tests/` | Tests sans simulateur (enregistrement des tâches, disposition de la table). |
 
 ## Tâche `Leo-Brush-Franka`
-Un Franka Panda saisit un pinceau au-dessus d'une table de taille finie et l'amène à une position
-cible tirée au-dessus de la palette. Le pinceau est un corps rigide (manche en capsule, sans poils
-simulés) ; la palette est un obstacle statique. Un curriculum part de l'apesanteur (le pinceau
-flotte) et réintroduit la gravité au fil des succès, jusqu'à ramasser le pinceau tombé sur la table.
-Tout le reste (observations, actions, récompenses, resets, curriculum) vient de la tâche Lift Franka
-d'Isaac Lab : voir `dali-rl/CONTRACTS.md` et `dali-rl/docs/brush_v0.md`.
+Un Franka Panda prend un pinceau et l'amène à une position cible au-dessus de la palette. Sur la
+table : une grande feuille blanche, une petite palette en bois à trois couleurs et un bocal, placés
+au hasard à chaque état de départ (palette et bocal à gauche ou à droite de la feuille). Le pinceau
+est un bout de bois rigide (sans poils simulés, 40 g) qui part appuyé contre le bord du bocal ou
+couché sur la table ; la part de départs couchés monte avec le curriculum, comme la gravité. La
+masse, le frottement de torsion des contacts et le cône de frottement du solveur sont réglés pour
+que la prise et le contact avec la feuille se comportent physiquement. Le reste
+(observations, actions, récompenses, curriculum) vient de la tâche Lift Franka d'Isaac Lab : voir
+`dali-rl/CONTRACTS.md` et `dali-rl/docs/brush_v0.md`.
 
 ## Commandes (PowerShell)
 ```powershell
