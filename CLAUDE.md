@@ -11,15 +11,17 @@ learning in Isaac Lab. Three bricks: photo → stylised painting model (`rembran
 planner choosing the next stroke, low-level RL policy turning a target stroke into motor commands
 (angle, speed, brush pressure). Folders:
 
-- `dali-rl/` — RL training repo: `packages/isaacbrush` (environment side), `packages/dali`
-  (learning side), plus `scripts/`, `tools/`, `tests/`, `notebooks/`, `docs/`, `outputs/`.
-- `isaaclab/` — Isaac Lab 3 external project (layout of `isaaclab --new`): package `leo`, tasks
-  under `src/leo/tasks/<family>/config/<robot>/` (manager-based workflow, `agents/` configs),
-  discovered by the `isaaclab` CLI through the `isaaclab.tasks` entry point. Tasks build on the
-  maintained Isaac Lab tasks (`isaaclab_tasks.core.*`) and override only what differs.
+- `dali-rl/` — RL training repo: `packages/isaacbrush` (task side: task registration and
+  configs under `src/isaacbrush/tasks/<robot>/`, MDP terms in `mdp/`, reset banks in `banks/`;
+  manager-based workflow, discovered by the `isaaclab` CLI through the `isaaclab.tasks` entry
+  point), `packages/dali` (learning side: agent configs), plus `scripts/`, `tools/`, `tests/`,
+  `notebooks/`, `docs/`, `outputs/`. Tasks build on the maintained Isaac Lab tasks
+  (`isaaclab_tasks.core.*`) and override only what differs.
+- `isaaclab/` — Isaac Lab 3 external project, package `leo`: the simulated world only (scenes,
+  props, physics settings, e.g. `leo.brush.scene`). No tasks, no MDP terms, no algorithms.
 - `rembrandt-vision/` — photo → caricature model.
 
-Outside `isaaclab/`, everything is still a skeleton: empty files are placeholders, not omissions.
+Empty files and `.gitkeep` folders are placeholders, not omissions.
 One mechanism per idea; what is not used is deleted, not kept "just in case".
 
 ## Conventions
@@ -35,7 +37,8 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
 - No new observation, action, reward term, termination, config key or checkpoint/log field
   without its line in `dali-rl/CONTRACTS.md`. A contract change is a versioned, major change.
 - `dali` never imports `isaacbrush` (nor the reverse); they meet only through the environment
-  contract. `scripts/` → `dali` and `isaacbrush` → Isaac Lab / PyTorch, never the other way.
+  contract (a task registration names its agent config by string, `dali.<module>:<Class>`).
+  `scripts/` → `dali` and `isaacbrush` → `leo` → Isaac Lab / PyTorch, never the other way.
 - `scripts/` are thin entry points (parse args, load config, call packages): no business logic.
   `notebooks/` are throwaway: anything that becomes stable moves into `packages/`.
 - Config lives in `cfg/` (or the Isaac Lab config classes), not hard-coded in sources.
@@ -49,8 +52,9 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
   docs, no run history — a one-line "what it is" per function is enough.
 - Update `dali-rl/ARCHITECTURE.md` whenever a structuring module is added. Delete a folder's
   `.gitkeep` once it holds a real file.
-- Isaac Lab environment code (scene, task, MDP terms) lives in `isaaclab/`.
-  `dali-rl/packages/isaacbrush` has no role yet — ask before putting code there.
+- The simulated world (scene, props, physics) lives in `isaaclab/`; everything that defines a
+  mission (task configs, MDP terms, commands, resets, banks) lives in `dali-rl/packages/isaacbrush`,
+  and everything about learning (agent configs, algorithms) in `dali-rl/packages/dali`.
 - Isaac Lab 3 differs from older docs and examples: before using an Isaac Lab API, read the
   current source or the skills in `C:\il_test\IsaacLab\skills\` (e.g. `create-environments`,
   `plan-manipulation-tasks`, `train-rl-agents`).
@@ -62,11 +66,12 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
   PyTorch 2.11 / CUDA 13.0). Default physics backend: Newton / MuJoCo-Warp. 12 GB VRAM is below
   the documented minimum, so keep parallel-env counts and rendering settings conservative.
 - `$py = "C:\il_test\env_isaaclab\Scripts\python.exe"`; `$il = "C:\il_test\env_isaaclab\Scripts\isaaclab.exe"`.
-  - Install `leo` (once): `& $py -m pip install --no-deps -e isaaclab`.
-  - Tests: from `isaaclab/`, `& $py -m pytest`.
+  - Install (once): `& $py -m pip install --no-deps -e isaaclab -e dali-rl\packages\isaacbrush -e dali-rl\packages\dali`.
+  - Tests: `& $py -m pytest` from `isaaclab/` and from `dali-rl/packages/isaacbrush/`, then
+    `& $py -m pytest tests` from `dali-rl/`.
   - Train: set `$env:OMNI_KIT_ACCEPT_EULA = "yes"`, `cd` into the run folder
     `dali-rl/outputs/<date>_<name>` (logs land in `./logs/rsl_rl/<experiment>/`), then
-    `& $il train --rl_library rsl_rl --task Leo-Brush-Franka --num_envs <n> --max_iterations <n> --run_name <name>`.
-  - Play: `& $il play --rl_library rsl_rl --task Leo-Brush-Franka --num_envs 16 --checkpoint <path>\model_<n>.pt --viz kit`.
+    `& $il train --rl_library rsl_rl --task Leo-Brush-Carry-SO101 --num_envs <n> --max_iterations <n> --run_name <name>`.
+  - Play: `& $il play --rl_library rsl_rl --task Leo-Brush-Carry-SO101 --num_envs 16 --checkpoint <path>\model_<n>.pt --viz kit`.
 - Isaac Sim's first launch and every environment build take minutes (shader and Warp kernel
   compilation, reset-bank prefill); run long commands in the background.

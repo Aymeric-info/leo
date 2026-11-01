@@ -1,6 +1,6 @@
 # ARCHITECTURE — dali-rl
 
-Squelette du dépôt d'entraînement RL. Ce document décrit le **rôle** de chaque dossier et document ; rien n'est encore implémenté.
+Dépôt d'entraînement RL : définition des tâches (`isaacbrush`), configuration de l'agent (`dali`), scripts et runs. Le monde simulé (scène, objets, physique) vit à part, dans `../isaaclab/` (package `leo`). Ce document décrit le **rôle** de chaque dossier et document.
 
 ## Vue d'ensemble
 
@@ -41,12 +41,12 @@ dali-rl/
 | Dossier | Rôle |
 |---|---|
 | `docs/` | Documentation longue : choix de conception, reward design, protocole d'évaluation, journal d'expériences, procédures d'installation détaillées, notes sur le passage sim-to-real. |
-| `notebooks/` | Exploration jetable : analyse des courbes d'entraînement, inspection des trajectoires, prototypage de récompenses, visualisation des résultats. Aucune logique réutilisable ici : tout ce qui devient stable migre dans `packages/`. |
-| `outputs/` | Tout ce que produisent les entraînements : checkpoints, logs (TensorBoard/W&B), vidéos, métriques d'évaluation, configs résolues de chaque run. **Non versionné** (contenu ignoré par git, seul le dossier est conservé) ; un run = un sous-dossier horodaté/nommé, reproductible grâce à la config sauvegardée. |
+| `notebooks/` | `launch.ipynb` : formulaire pour lancer un entraînement (`isaaclab train`) et le suivre dans MLflow. Exploration jetable : analyse des courbes d'entraînement, inspection des trajectoires, prototypage de récompenses, visualisation des résultats. Aucune logique réutilisable ici : tout ce qui devient stable migre dans `packages/`. |
+| `outputs/` | Tout ce que produisent les entraînements : checkpoints, logs (TensorBoard/W&B), vidéos, métriques d'évaluation, configs résolues de chaque run. **Non versionné** (contenu ignoré par git, seul le dossier est conservé) ; un run = un sous-dossier horodaté/nommé, reproductible grâce à la config sauvegardée. Exceptions : `outputs/reset_banks/<manœuvre>/`, les banques de départ de la politique A, générées une fois et partagées par plusieurs runs ; `outputs/mlflow/`, le magasin MLflow (base SQLite) qui regroupe toutes les runs. |
 | `packages/` | Code réutilisable, découpé en packages Python installables séparément (voir ci-dessous). |
-| `scripts/` | Points d'entrée exécutables, fins : lancer un entraînement, évaluer un checkpoint, rejouer une politique, exporter un modèle (ONNX/TorchScript). Ils parsent les arguments, chargent la config et appellent les packages ; aucune logique métier. |
-| `tests/` | Tests d'intégration et de bout en bout transverses aux packages : smoke test d'entraînement (quelques itérations), cohérence des contrats de `CONTRACTS.md`, reproductibilité à graine fixée. |
-| `tools/` | Utilitaires de développement et d'exploitation, hors chemin d'entraînement : conversion d'assets, vérification de l'environnement (version Isaac Lab, driver, CUDA), nettoyage de `outputs/`, agrégation de résultats, lint/format. |
+| `scripts/` | Points d'entrée exécutables, fins : lancer un entraînement, évaluer un checkpoint, rejouer une politique, exporter un modèle (ONNX/TorchScript), enregistrer les banques de départ (`record_reset_banks.py`). Ils parsent les arguments, chargent la config et appellent les packages ; aucune logique métier. |
+| `tests/` | Tests d'intégration et de bout en bout transverses aux packages : smoke test d'entraînement (quelques itérations), cohérence des contrats de `CONTRACTS.md`, reproductibilité à graine fixée. Aujourd'hui : enregistrement des tâches et chargement des configs d'agent (`test_registration.py`). |
+| `tools/` | Utilitaires de développement et d'exploitation, hors chemin d'entraînement : conversion d'assets, vérification de l'environnement (version Isaac Lab, driver, CUDA), nettoyage de `outputs/`, agrégation de résultats, lint/format. `mlflow_sync.py` : serveur MLflow local et copie des événements TensorBoard d'une run RSL-RL vers MLflow. |
 
 ## Packages
 
@@ -60,15 +60,19 @@ Chaque package a la même structure interne :
 | `pyproject.toml` | Métadonnées, dépendances et version du package ; permet une installation éditable (`pip install -e`) et des dépendances explicites entre packages. |
 
 ### `packages/isaacbrush`
-Côté **simulation/environnement** (hypothèse d'après le nom : la tâche de peinture/pinceau). Fait le lien avec Isaac Lab : définition de la tâche, observations, actions, récompenses, terminaisons, randomisation, et wrappers qui exposent l'environnement selon les contrats. Ne contient **aucun algorithme d'apprentissage**.
+Côté **tâches** : tout ce qui définit une mission sur le monde de `leo`. Enregistre les tâches `Leo-Brush-*` auprès de la commande `isaaclab` (point d'entrée `isaaclab.tasks`). Ne contient **aucun algorithme d'apprentissage**.
+
+| Chemin (`src/isaacbrush/`) | Rôle |
+|---|---|
+| `tasks/so101/` | Enregistrement gym et configurations des tâches de la politique A : `maneuver_env_cfg.py` (`Leo-Brush-{Grasp,Carry,Stow}-SO101`). |
+| `mdp/` | Termes MDP : disposition de la table (`events.py`), cible du haut et de la pointe du pinceau (`maneuver.py`), observations, récompenses, action en position articulaire cumulée (`actions.py`), départs tirés des banques (`reset_banks.py`). |
+| `banks/` | Génération des banques de départ de la politique A : cinématique du SO-101, tirage des états candidats, enregistrement et relecture. |
 
 ### `packages/dali`
-Côté **apprentissage** (hypothèse d'après le nom : l'agent). Algorithmes RL (PPO ou autre), réseaux de neurones, boucle d'entraînement, évaluation, logging et gestion des checkpoints. Ne dépend de l'environnement que par l'interface décrite dans `CONTRACTS.md`, jamais par les détails internes d'`isaacbrush`.
+Côté **apprentissage**. Aujourd'hui, les configurations du runner RSL-RL (`rsl_rl_ppo_cfg.py` : réseau, PPO) ; l'algorithme lui-même est celui de RSL-RL, lancé par `isaaclab train`. Ne dépend de l'environnement que par l'interface décrite dans `CONTRACTS.md`, jamais par les détails internes d'`isaacbrush`.
 
 ### Sens des dépendances
-`scripts/` → `dali` et `isaacbrush` → (Isaac Lab, PyTorch). `dali` et `isaacbrush` ne s'importent pas mutuellement directement ; ils se rencontrent via le contrat d'environnement.
+`isaacbrush` → `leo` (monde simulé, `../isaaclab/`) → Isaac Lab. `dali` → `isaaclab_rl`. `dali` et `isaacbrush` ne s'importent pas : l'enregistrement d'une tâche nomme la config de l'agent par une chaîne (`dali.rsl_rl_ppo_cfg:<Classe>`), qu'Isaac Lab résout au lancement. `scripts/` → `isaacbrush` et `dali`, jamais l'inverse.
 
 ## Points à confirmer
-- Les environnements Isaac Lab (scène, tâche, termes MDP) vivent dans `../isaaclab/` (package `leo`, tâche `Leo-Brush-Franka`) et l'entraînement passe par la commande `isaaclab train`. Le rôle de `isaacbrush` (et celui de `dali` tant qu'on utilise le PPO de RSL-RL) reste à définir.
-- Le rôle exact de `isaacbrush` et `dali` est déduit de leur nom ; à corriger si leur découpage prévu est différent.
 - Les dossiers vides contiennent un fichier `.gitkeep` pour être conservés par git ; à supprimer dès qu'ils contiennent un vrai fichier.

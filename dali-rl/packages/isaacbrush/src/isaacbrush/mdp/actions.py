@@ -1,0 +1,50 @@
+"""Incremental joint position action of the brush maneuver tasks: the action moves the position target of the arm.
+
+The target is the previous target plus the scaled action, so a zero action holds the pose commanded so far (the
+way a position-controlled servo keeps its goal position) instead of the pose the arm sagged to.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import torch
+
+from isaaclab.envs.mdp.actions.joint_actions import JointAction
+
+if TYPE_CHECKING:
+    from isaaclab.envs import ManagerBasedEnv
+
+    from .actions_cfg import IncrementalJointPositionActionCfg
+
+
+class IncrementalJointPositionAction(JointAction):
+    """Joint position targets that accumulate the scaled actions, kept within the soft joint limits."""
+
+    cfg: IncrementalJointPositionActionCfg
+
+    def __init__(self, cfg: IncrementalJointPositionActionCfg, env: ManagerBasedEnv):
+        super().__init__(cfg, env)
+        # position target of the joints
+        self._target = torch.zeros_like(self._raw_actions)
+        # environments whose target restarts from the joint positions at the next action
+        self._restart = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
+
+    def process_actions(self, actions: torch.Tensor):
+        super().process_actions(actions)
+        joint_pos = self._asset.data.joint_pos.torch[:, self._joint_ids]
+        self._target = torch.where(self._restart[:, None], joint_pos, self._target)
+        self._restart[:] = False
+        limits = self._asset.data.soft_joint_pos_limits.torch[:, self._joint_ids]
+        self._target = (self._target + self._processed_actions).clamp(limits[..., 0], limits[..., 1])
+
+    def apply_actions(self):
+        self._asset.set_joint_position_target_index(target=self._target, joint_ids=self._joint_ids)
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        super().reset(env_ids)
+        if env_ids is None:
+            self._restart[:] = True
+        else:
+            self._restart[env_ids] = True

@@ -1,9 +1,12 @@
 # Politique A v0 — manœuvres, observations, récompenses, entraînement
 
-Proposition, pas encore codée. La politique A manipule le pinceau : le saisir, le porter, le ranger.
-On reprend la recette OmniReset d'UWLab (resets diversifiés, récompense commune, action cartésienne,
-MLP + PPO) en gardant la scène et la physique de la tâche v0 (`docs/brush_v0.md`). Le contrat sera
-écrit dans `CONTRACTS.md` à l'implémentation, à la place du brouillon v1 de `Leo-Brush-Franka`.
+> **Version Franka.** Les choix de méthode (banques de départ, récompense, réseau, plan des runs) restent valables ; la géométrie de la main, l'action OSC, les observations (30 dimensions) et les chiffres mesurés sont ceux du Franka. Version SO-101 : `so101.md` et `CONTRACTS.md`.
+
+Codée le 31/10/2026, pas encore entraînée. La politique A manipule le pinceau : le saisir, le porter, le
+ranger. On reprend la recette OmniReset d'UWLab (resets diversifiés, récompense commune, action cartésienne,
+MLP + PPO) en gardant la scène et la physique de la tâche v0 (`docs/brush_v0.md`). Le contrat est dans
+`CONTRACTS.md` (*Politique A — v0*). Ce qui a changé en route par rapport à cette proposition est regroupé
+dans *Mise en œuvre*, en fin de document.
 
 ## Ce qu'on reprend d'UWLab
 OmniReset ([papier ICLR 2026](https://arxiv.org/abs/2603.15789), code dans
@@ -13,7 +16,7 @@ main près d'une prise, objet tenu, objet presque à la cible) sont tirées à p
 
 | Élément | Décision | Raison |
 |---|---|---|
-| Banques de resets + `MultiResetManager` | repris, porté dans `leo` (licence BSD-3) | cœur de la méthode ; remplace l'ADR et les curriculums de la v0 |
+| Banques de resets + `MultiResetManager` | repris, porté dans `isaacbrush` (licence BSD-3) | cœur de la méthode ; remplace l'ADR et les curriculums de la v0 |
 | Récompense commune à toutes les tâches | repris, simplifié : pas de terme de succès | une base commune aux manœuvres |
 | Observations relatives à la cible | repris, réduit à 30 dimensions | c'est le `target_offset` |
 | Action cartésienne + pince binaire à 10 Hz | repris, avec l'OSC d'Isaac Lab | l'OSC d'UWLab utilise un jacobien analytique propre à l'UR5e ; celui d'Isaac Lab lit jacobien et matrice de masse de Newton |
@@ -227,6 +230,105 @@ points compris. Sans le nuage, on vise 1024 environnements, puis 2048 si les 12 
 l'ablation d'OmniReset montre que ce nombre compte. Le plafond d'itérations se fixe au smoke test,
 d'après le temps mesuré par itération.
 
+## Mise en œuvre (31/10/2026)
+
+Écarts à la proposition et chiffres fixés en codant. Sondes dans le run `2026-10-31_exp_policy_a_probe`
+(non versionné).
+
+### Géométrie de la main
+- Collisionneurs du Franka (variante `primitives`) dans le repère de la main : la paume s'arrête à 7,0 cm
+  le long de l'axe d'approche, les patins vont de 9,54 à 11,19 cm. Centre des patins : 10,34 cm (le TCP
+  standard du Franka).
+- Prise standard avec le haut à 3 cm du centre des patins : il reste 3,4 mm entre le bout du manche et la
+  paume. Le bruit de prise le long du manche est donc **asymétrique** : jusqu'à 1 cm vers la pointe, 3 mm
+  vers la paume.
+- La cinématique analytique du Franka (paramètres de Denavit-Hartenberg) colle à celle de la simulation à
+  1e-6 près ; elle sert à placer la main par IK pour générer les banques.
+
+### Action : OSC d'Isaac Lab
+- **Armature.** La matrice de masse que rend Newton n'inclut pas l'armature des articulations (0,2 à 0,6
+  dans la config du Franka de Lift, reprise par la v0), alors que la dynamique simulée en tient compte :
+  au poignet, 0,007 kg·m² annoncé pour environ 0,1 à 0,2 mesuré. Le découplage inertiel sous-estimait
+  donc l'inertie : une commande de rotation ne tournait la main que de 5 à 10 % de l'angle visé, et une
+  translation la faisait tourner de 0,1 à 0,2 rad. L'action ajoute l'armature à la diagonale de la matrice
+  de masse ; la rotation suit ensuite.
+- **Pas de contrôle de l'espace nul.** Avec un rappel vers le centre des butées, la main dérivait de 1 cm
+  (jusqu'à 7 cm) en 1 s à action nulle. Sans, la dérive est nulle. Comme dans OmniReset, seule la pénalité
+  `joint_vel` amortit le coude.
+- **Gains.** Raideur 150 (translation) et 100 (rotation) après découplage, amortissement critique. Plus
+  raide (250, 400) ou plus amorti (ζ = 2), le contrôleur oscille et sature les couples.
+- **Vitesse réelle.** La cible est la pose courante plus le delta, comme dans OmniReset. Une action
+  unitaire tenue 10 pas déplace la main de 6 à 8 cm (et non 20 cm), avec une alternance d'un pas sur
+  l'autre (environ 7 puis 4,5 mm), et la tourne d'environ 0,07 rad en inclinaison et 0,68 rad autour de z.
+  Une translation entraîne encore 2 à 4 cm d'écart hors axe sur 10 pas.
+- La rotation de 0,2 rad par pas est autour de z du repère base, comme dans OmniReset ; c'est l'axe de la
+  main quand elle pointe vers le bas.
+
+### Tenue du pinceau
+- Fermer la pince sur un pinceau posé entre des doigts ouverts de 0,5 mm ne suffit pas : la pince se ferme
+  à 0,01 à 0,2 m/s (vitesse randomisée de la v0) et le pinceau tombe avant le contact. Les états « tenu »
+  des banques partent donc avec les doigts déjà en appui (0,3 mm sous le rayon du manche, consigne
+  fermée) : 1,7 à 1,9 N par patin, comme en v0, et le pinceau reste en main pendant un déplacement.
+- `brush_hold` : force normale > 0,1 N sur chaque doigt.
+
+### Ranger
+- Une fois lâché, le pinceau tombe au fond et s'appuie contre la paroi à 13–15° (mesuré en v0) : son haut
+  est alors à environ 5 cm de la cible verticale. Le succès de *ranger* demande donc la pointe à moins de
+  2 cm et le haut à moins de **6 cm** de leur cible. Avec le critère commun de 2 cm, aucun rangement ne
+  pouvait réussir.
+- La consigne h passe à 0 quand la **pointe** est à moins de 2 cm de sa cible (et non la moyenne d des deux
+  points, que la bascule contre la paroi porte au-delà de 2 cm, ce qui ramènerait h à 1 aussitôt lâché).
+
+### Porter
+- Au-dessus du bocal, la pointe visée reste à 3 cm au moins au-dessus du bord (13 à 30 cm au-dessus de la
+  table) : plus bas, le pinceau incliné toucherait la paroi.
+- La feuille dépasse l'atteinte du Franka : chaque cible est tirée parmi 16 candidates et on garde la
+  première dont la main de la prise standard est à moins de 0,8 m de l'épaule.
+- Banque `held_near_target` : l'état de départ est tiré comme une cible de *porter*, et la cible de
+  l'épisode est tirée à ±3 cm de la pointe de départ et ±0,1 de son axe.
+
+### Banques
+- Générées par `dali-rl/scripts/record_reset_banks.py`, sans chaînage par la simulation : la prise
+  standard est connue analytiquement, donc un état « tenu » se construit directement (main par IK, pinceau
+  en prise bruitée, doigts en appui). Le pinceau « dans le bocal » est celui de la v0, laissé 1 s se poser.
+- Validation : main par IK à 3 mm et 0,03 rad près, à 0,05 rad des butées ; robot à 5 mm au moins de la
+  table, du bocal et de la palette (contrôle de Lift) ; pinceau hors de la table, de la paroi et du fond du
+  bocal, et de la palette (contrôle géométrique sur son axe) ; puis 1 s de simulation, main immobile :
+  main déplacée de moins de 2 cm, pinceau tenu et déplacé de moins de 1 cm dans la main (ou, non tenu, de
+  moins de 1 cm). Les prises qui pivotent dans la pince sont donc rejetées.
+- Le contrôle robot/pinceau de Lift ne vaut pas pour un pinceau tenu : il rattache les doigts à la main
+  (corps sélectionné le plus proche dans la hiérarchie), qui serrent le pinceau exprès. Pour les états
+  tenus, seul l'écart paume/manche est vérifié.
+- *Porter* et *ranger* ont chacune leur banque `held_anywhere`, tirée de la même façon.
+
+### Inertie du pinceau
+- Tenu par la pince et secoué, le pinceau s'emballait en rotation jusqu'à diverger (état en NaN, 6
+  environnements sur 256 dès les 7 premiers pas d'actions aléatoires, même bras immobile). Son inertie
+  autour de son axe est minuscule (environ 2e-6 kg·m², jusqu'à 5 fois moins avec la randomisation de
+  masse). La v0 héritait de Lift un ajout de 0,01 kg·m² à la diagonale d'inertie du pinceau ; retiré avec
+  le reste de l'héritage, il est remis tel quel. Sur 160 pas d'actions aléatoires (256 environnements), 1e-3
+  suffit aussi, 1e-4 non.
+- *Saisir* (pinceau non tenu) ne divergeait pas.
+
+### Mesures
+- Banques (4 000 états chacune, 512 candidats par tour, 4 min pour les huit) : part des candidats gardés
+  de 22 % (`held_anywhere` : la moitié hors d'atteinte, et des prises qui pivotent) à 68 % (`held_in_jar`).
+  `jar_hand_near_grasp` : moitié pince ouverte, moitié pince fermée, la main fermée étant alors au-dessus
+  du manche (fermée près de la prise, elle traverse le manche).
+- Smoke test, 256 environnements, 10 itérations, politique initiale : aucune erreur, aucune terminaison
+  `abnormal_robot`. Par épisode : `target_dist` 0,02 à 0,42 (au plus 16), `reach` 0 à 0,17 (au plus 8),
+  `action_rate` −0,14, `joint_vel` −1,1. Les pénalités pèsent peu devant ce que rapportent les termes de
+  tâche, sans être négligeables au départ.
+- *Ranger* réussit déjà 45 % des épisodes au hasard (25 % au-dessus du bocal, 39 % à moitié dedans) :
+  lâcher suffit quand la pointe est déjà dans le bocal.
+- Temps et mémoire (*porter*, mémoire totale du GPU, bureau compris, environ 2,2 Go au repos) :
+  | Environnements | s / itération | Mémoire max |
+  |---|---|---|
+  | 256 | 1,4 à 1,55 | 3,5 Go |
+  | 1024 | 2,3 | 3,9 Go |
+  | 2048 | 2,5 | 4,3 Go |
+  | 4096 | 3,6 à 4,0 | 5,2 Go |
+
 ## Questions ouvertes
 - **Saisir sur la table.** Couché sur la table, le pinceau ne peut pas être pris en prise standard.
   Recommandé : la v0 ne part que du bocal, et le départ couché devient plus tard une manœuvre
@@ -244,4 +346,4 @@ d'après le temps mesuré par itération.
   `mdp/rewards.py`, `mdp/events.py`.
 - [Emergent Dexterity via Diverse Resets and Large-Scale Reinforcement Learning](https://arxiv.org/abs/2603.15789),
   ICLR 2026.
-- `dali-rl/CONTRACTS.md`, `dali-rl/docs/brush_v0.md`, `isaaclab/src/leo/tasks/brush/`.
+- `dali-rl/CONTRACTS.md`, `dali-rl/docs/brush_v0.md`, `dali-rl/packages/isaacbrush/`.

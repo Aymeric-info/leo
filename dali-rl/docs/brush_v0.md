@@ -1,5 +1,7 @@
 # Tâche `Leo-Brush-Franka` v0 — choix et chiffres
 
+> **Version Franka.** Ce document décrit la tâche v0 (`Leo-Brush-Franka`, supprimée) et le monde du Franka. Le bras est maintenant un SO-101 : voir `so101.md` pour les dimensions, la prise et l'action actuelles. Les choix de physique du pinceau et du solveur restent valables.
+
 Première brique du contrôle moteur : apprendre à saisir le pinceau et à le déplacer, sans simuler
 ses poils ni la peinture. Le contrat (dimensions, poids, termes) est dans `CONTRACTS.md` ; ce
 document explique les choix.

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "dali"
+version = "0.1.0"
+description = "Learning side of the Leo painting arm: agent configurations of the brush tasks."
+authors = [{ name = "Aymeric" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "isaaclab-rl",
+    "isaaclab-tasks",
+]
+
+[tool.uv.build-backend]
+module-name = "dali"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/__init__.py" = ["F401", "F403"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

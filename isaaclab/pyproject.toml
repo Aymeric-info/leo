@@ -5,18 +5,14 @@ build-backend = "uv_build"
 [project]
 name = "leo"
 version = "0.1.0"
-description = "Isaac Lab environments for the Leo painting arm."
+description = "Simulated world of the Leo painting arm on Isaac Lab: scenes, props and physics."
 readme = "README.md"
 authors = [{ name = "Aymeric" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "isaaclab",
-    "isaaclab-rl",
     "isaaclab-tasks",
 ]
-
-[project.entry-points."isaaclab.tasks"]
-leo = "leo.tasks"
 
 [tool.uv.build-backend]
 module-name = "leo"

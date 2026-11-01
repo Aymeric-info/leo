@@ -11,8 +11,8 @@ implémentée : elle fixe l'intention et se fige (chiffres compris) au moment de
 | `rembrandt-vision` | oui (hors Isaac) | photo | image finale visée I* ; à l'exécution, lecture visuelle de la toile et du pinceau |
 | Planificateur haut niveau | à définir | I*, toile courante C_t | prochaine étape C_{t+1} et sa couleur |
 | Orchestrateur | non (machine à états) | C_{t+1}, couleur, état observé du pinceau et de la toile | appel de A ou de B avec sa commande |
-| Politique A — manipulation (`Leo-Brush-Franka`) | RL | mission + cible | pinceau dans l'état demandé |
-| Politique B — dessin (`Leo-Paint-Franka`) | RL | (C_t, C_{t+1}) | toile amenée de C_t à C_{t+1} |
+| Politique A — manipulation (`Leo-Brush-SO101`, d'abord trois tâches `Leo-Brush-{Grasp,Carry,Stow}-SO101`) | RL | manœuvre + cible du haut et de la pointe du pinceau | pinceau dans l'état demandé |
+| Politique B — dessin (`Leo-Paint-SO101`) | RL | (C_t, C_{t+1}) | toile amenée de C_t à C_{t+1} |
 
 - **Haut niveau.** Découpe I* en une suite de toiles C_1 … C_T. Chaque étape C_t → C_{t+1} est une
   *projection* sur ce que B sait faire : une seule couleur, une zone locale, quelques coups de
@@ -23,150 +23,153 @@ implémentée : elle fixe l'intention et se fige (chiffres compris) au moment de
 - **A et B ne se connaissent pas.** Leur seul point commun est la *prise standard* : A la produit
   (mission `saisir`), B la suppose (à une tolérance près, randomisée à l'entraînement).
 
-## `Leo-Brush-Franka` — v0
+## Répartition du code
 
-Prendre le pinceau, appuyé dans son bocal ou couché sur la table, et l'amener à une position cible
-au-dessus de la palette.
-Code : `isaaclab/src/leo/tasks/brush/config/franka/`. Hérite de la tâche Lift Franka d'Isaac Lab
-(`isaaclab_tasks.core.lift.config.franka.franka_env_cfg.FrankaLiftEnvCfg`) : les termes non
-listés comme modifiés sont ceux de cette tâche. Choix et chiffres : `docs/brush_v0.md`.
+| Où | Contenu | Interface |
+|---|---|---|
+| `isaaclab/` (package `leo`) | Monde simulé seulement : scène `leo.brush.scene.BrushSceneCfg` (SO-101 sur une table, pinceau, feuille, palette, bocal, capteurs de contact des mâchoires), dimensions et masses des objets, modèle de contact du solveur (`FRICTION_CONE`, `FRICTION_IMPRATIO`). Aucune tâche, aucun terme MDP. | constantes et `BrushSceneCfg` de `leo.brush.scene` |
+| `dali-rl/packages/isaacbrush` | Tâches : enregistrement gym (point d'entrée `isaaclab.tasks`), commandes, observations, actions, récompenses, terminaisons, événements, banques de départ. Importe `leo`, jamais l'inverse. | identifiants `Leo-Brush-*` |
+| `dali-rl/packages/dali` | Configurations de l'agent (runner RSL-RL : réseau, PPO). | nommées par chaîne (`dali.rsl_rl_ppo_cfg:<Classe>`) dans l'enregistrement des tâches, chargées par Isaac Lab ; aucun import entre `dali` et `isaacbrush` |
+
+## Politique A — v1 : `Leo-Brush-Grasp-SO101`, `Leo-Brush-Carry-SO101`, `Leo-Brush-Stow-SO101`
+
+Trois tâches entraînées séparément (saisir, porter, ranger), qui partagent scène, action, observations et
+récompenses et ne diffèrent que par la cible et les banques de départ. Elles seront fusionnées en
+`Leo-Brush-SO101` v2. Code (dans `dali-rl/packages/isaacbrush/src/isaacbrush/`) :
+`tasks/so101/maneuver_env_cfg.py`, termes dans `mdp/`, banques dans `banks/` ; agent dans
+`dali-rl/packages/dali/src/dali/rsl_rl_ppo_cfg.py`. Choix et chiffres : `docs/so101.md` (le Franka et ses
+chiffres : `docs/policy_a_v0.md`). Part de `ManagerBasedRLEnvCfg` : rien n'est hérité de Lift hormis la
+configuration de physique (`lift.PhysicsCfg`) et la terminaison `abnormal_robot_state`.
+
+**v1 (SO-101)** remplace la v0 (Franka). Changent : le bras, l'action (7 → 6), les observations (30 → 28 pour
+l'acteur, 40 → 38 pour le critique), les repères, les dimensions du monde, la prise standard, la portée des
+cibles *porter*, les noms des tâches et des expériences. La tâche `Leo-Brush-Franka` v0 est supprimée.
 
 ### Fréquences
 | Grandeur | Valeur |
 |---|---|
-| Pas physique | 1/120 s (moteur Newton / MuJoCo-Warp) |
-| Pas de contrôle | 1/30 s (décimation 4) |
-| Durée d'épisode | 12 s (360 pas de contrôle) |
+| Pas physique | 1/120 s (Newton / MuJoCo-Warp, cône elliptique, `impratio` 10) |
+| Pas de contrôle | 1/10 s (décimation 12) |
+| Durée d'épisode | 16 s (160 pas), troncature non terminale |
 
 ### Repères
-- Environnement : origine au pied du robot, z vers le haut. Table de 0,8 × 1,5 m, dessus à z = 0,255 m.
-- Base du robot : tournée de 180° autour de z, donc x_base = −x_env et y_base = −y_env.
+- Environnement : origine au sol sous la base du bras, x vers l'avant, z vers le haut. Table de 0,8 × 1,5 m,
+  centrée en x = 0,3 m, dessus à z = 0,255 m. Le bras est sur la table, racine à z = 0,22492 m, tourné de 90°
+  autour de z (il fait face à +x).
+- **Repère base** : axes du monde, origine à la racine de l'articulation du bras. Observations et cibles y
+  sont exprimées.
 
 ### Scène
-Objets statiques (cinématiques) posés sur la table. Leur disposition est tirée avec l'état de départ
-et stockée dans la banque de resets (voir *Resets*). **Ajoutés par rapport à Lift.**
+Objets statiques posés sur la table. Leur disposition est tirée avec l'état de départ de la banque.
 
 | Objet | Dimensions | Placement (repère env) |
 |---|---|---|
-| Feuille blanche | 0,5 × 0,7 m, 2 mm d'épaisseur | centre x ∈ [−0,62 ; −0,48] m, décalée de 0 à 0,12 m en y à l'opposé de la palette |
-| Palette en bois | 16 × 12 cm, 8 mm, trois touches de peinture (rouge, jaune, bleu) | à gauche ou à droite de la feuille (tirage 50/50), 3 à 5 cm après son bord |
+| Feuille blanche (A4) | 0,21 × 0,297 m, 2 mm d'épaisseur | centre x ∈ [0,26 ; 0,30] m, décalée de 0 à 3 cm en y à l'opposé de la palette |
+| Palette en bois | 12 × 9 cm, 8 mm, trois touches de peinture (rouge, jaune, bleu) de 2,4 cm de diamètre | à gauche ou à droite de la feuille (tirage 50/50), 3 à 5 cm après son bord |
 | Bocal | 8 pans, 7,6 cm de diamètre, 10 cm de haut | du même côté que la palette, devant ou derrière elle en x |
 
-Palette et bocal partagent la bande x ∈ [−0,66 ; −0,24] m, dans un ordre tiré au hasard, à au moins
-3 cm l'un de l'autre. Le pinceau est une capsule de 1 cm de rayon et 22 cm de long, axe = z de son repère.
+Palette et bocal partagent la bande x ∈ [0,08 ; 0,34] m, dans un ordre tiré au hasard, à au moins 3 cm l'un
+de l'autre. Le pinceau est une capsule de 1 cm de rayon et 22 cm de long, axe = z de son repère.
 
 ### Physique
 | Grandeur | Valeur |
 |---|---|
-| Masse du pinceau | densité du bois 600 kg/m³ × volume de la capsule, soit 40 g ; randomisée ×0,2 à ×2,5 par Lift (8 à 100 g). **Modifié** (Lift : 0,2 kg) |
-| Contacts du pinceau | frottement tangentiel et de torsion (MuJoCo `condim` 4, coefficient de torsion par défaut de Newton, 0,005 m). **Ajouté** |
-| Frottement du solveur MuJoCo-Warp | cône elliptique, `impratio` 10, pour tous les contacts. **Modifié** (Lift : cône pyramidal, `impratio` 1) |
+| Masse du pinceau | densité du bois 600 kg/m³ × volume de la capsule, soit 40 g ; randomisée ×0,2 à ×2,5 (8 à 100 g) |
+| Contacts du pinceau | frottement tangentiel et de torsion (MuJoCo `condim` 4, coefficient de torsion par défaut de Newton, 0,005 m) |
+| Frottement du solveur MuJoCo-Warp | cône elliptique, `impratio` 10, pour tous les contacts |
+| Articulations | gains, frottements, armatures et couples maximaux de l'USD `so101_new_calib_SysID` (variante `physics`) |
 
-### Action (dim 9)
-Cibles de position articulaire **relatives** pour toutes les articulations du Franka (7 du bras +
-2 des doigts), dans l'ordre de l'articulation, multipliées par 0,1 rad (ou m pour les doigts).
+### Pinceau, prise standard
+- Deux points sur l'axe du pinceau, à 22 cm l'un de l'autre : le **haut** (+z du repère du pinceau) et la
+  **pointe** (−z).
+- **Prise standard** : le pinceau est tenu en travers des mâchoires, dans la poche qu'elles forment fermées. Son
+  axe est celui de pivot de la mâchoire (y du repère du corps `gripper`, le haut du côté +y), il passe par le
+  point (0 ; 0 ; −0,0915) m du repère du corps `gripper` (centre des pads), le haut à 3 cm du centre des pads,
+  la pointe de l'autre côté.
+- **Pinceau tenu** (`brush_hold`) : force normale de contact pinceau/mâchoire > 0,1 N sur la mâchoire fixe
+  (`gripper`) et sur la mâchoire mobile (`moving_jaw_so101_v1`).
+
+### Cibles (commande `maneuver`, repère base)
+| Manœuvre | `maneuver` | Haut et pointe visés |
+|---|---|---|
+| Saisir | `grasp` | leur position en prise standard dans la main courante (la cible suit la main) |
+| Porter | `carry` | pointe en B, haut à 22 cm de B dans une direction à moins de 30° de la verticale ; B au-dessus de la feuille, de la palette ou du bocal (au hasard), pointe 3 à 15 cm au-dessus de la table, à 3 cm au moins au-dessus du bord du bocal, centre des pads de la prise standard à 0,4 m au plus de l'épaule (0,04 ; 0,01 ; 0,149 m dans le repère base). Tirée au reset ; pour la banque `held_near_target`, B est tiré à ±3 cm de la pointe de départ |
+| Ranger | `stow` | pointe 1 cm au-dessus du centre du fond du bocal, haut à la verticale |
+
+### Action (dim 6)
+| Terme | Dim | Contenu |
+|---|---|---|
+| `arm` | 5 | incrément de la cible de position de `shoulder_pan`, `shoulder_lift`, `elbow_flex`, `wrist_flex`, `wrist_roll` : ×0,05 rad ; la cible est cumulée et bornée aux butées douces, une action nulle la garde |
+| `gripper` | 1 | binaire : < 0 ferme la mâchoire mobile (cible 0 rad), ≥ 0 l'ouvre (cible 1,0 rad) |
 
 ### Observations
-Trois groupes, chacun avec un historique de 5 pas concaténé. L'acteur et le critique voient les trois.
-
-| Groupe | Dim | Termes (dim par pas) |
+Groupe `policy` (acteur, dim 28), sans bruit ni historique, repère base :
+| Terme | Dim | Contenu |
 |---|---|---|
-| `policy` | 100 | `object_quat_b` (4) orientation du pinceau dans le repère base · `target_object_pose_b` (7) cible · `actions` (9) dernière action |
-| `proprio` | 190 | `joint_pos` (9) · `joint_vel` (9) · `hand_tips_state_b` (14) pose des deux doigts · `contact` (6) forces de contact doigts/pinceau |
-| `perception` | 960 | `object_point_cloud` (192) 64 points de la surface du pinceau, repère base |
+| `target_offset` | 6 | cible − position, haut (3) puis pointe (3) [m] |
+| `brush_hold` | 1 | pinceau tenu (0/1) |
+| `arm_pos` | 3 | centre des pads [m] |
+| `jar_pos` | 6 | centre de l'ouverture (3) puis du fond intérieur (3) du bocal [m] |
+| `joint_pos` | 6 | `shoulder_pan`, `shoulder_lift`, `elbow_flex`, `wrist_flex`, `wrist_roll`, `gripper` [rad] |
+| `maneuver` | 3 | one-hot `grasp` · `carry` · `stow` |
+| `arm_vel` | 3 | vitesse linéaire du centre des pads [m/s] |
 
-### Commande
-`object_pose` : position cible du centre du pinceau dans le repère base, tirée uniformément toutes
-les 4 à 6 s dans une boîte qui suit la palette : ±5 cm en x et y autour de son centre, 0,2 à 0,4 m
-au-dessus de la table. Position seule : l'orientation n'est pas suivie. **Modifié par rapport à Lift
-(boîte relative à la palette au lieu d'une boîte fixe).**
+Groupe `critic` (dim 38) : ceux de l'acteur, puis `brush_vel` (6 : vitesse linéaire puis angulaire du
+pinceau), `finger_forces` (2 : force normale pinceau/mâchoire fixe puis mobile [N]), `brush_mass` (1 [kg]),
+`brush_friction` (1).
 
 ### Récompenses
-| Terme | Poids | Rôle |
+| Terme | Poids | Formule |
 |---|---|---|
-| `action_l2` | −0,01 | pénalité sur l'amplitude de l'action |
-| `fingers_to_object` | 0,05 | rapprochement doigts → pinceau |
-| `position_tracking` | 5,0 | progrès vers la cible (payé une seule fois par gain) |
-| `success` | 10 | pinceau tenu et à la cible |
-| `early_termination` | −50 | fin d'épisode sur état anormal du robot |
-| `action_rate` | −1e-4 → −0,1 | pénalité de variation d'action (poids augmenté par le curriculum) |
-| `joint_vel` | −1e-4 → −0,1 | pénalité de vitesse articulaire (idem) |
-| `good_finger_contact` | 0,75 | les deux doigts touchent le pinceau |
-| `contact_count` | 0,1 | nombre de doigts en contact |
+| `target_dist` | 1,0 | 1 − tanh(d / 0,1 m), d = moyenne des normes des deux écarts de `target_offset` |
+| `reach` | 0,5 | h · tenu · (1 − tanh(g / 0,01 m)) + (1 − h) · (1 − tenu), g = écart moyen des deux points à leur position en prise standard |
+| `action_rate` | −1e-2 | ‖aₜ − aₜ₋₁‖² |
+| `joint_vel` | −1e-1 | Σ q̇² sur les 5 articulations du bras |
+
+h = 1, sauf dans *ranger* où h = 0 dès que la pointe est à moins de 2 cm de sa cible.
+
+### Succès (métrique, sans effet sur l'épisode)
+Haut et pointe à moins de leur rayon de la cible et `brush_hold` à sa valeur finale pendant 10 pas
+consécutifs ; collant sur l'épisode.
+| Manœuvre | Rayon haut | Rayon pointe | `brush_hold` final |
+|---|---|---|---|
+| Saisir | 1,5 cm | 1,5 cm | 1 |
+| Porter | 1,5 cm | 1,5 cm | 1 |
+| Ranger | 6 cm | 2 cm | 0 |
 
 ### Terminaisons
 | Terme | Type |
 |---|---|
-| `time_out` | troncature (12 s) |
-| `object_out_of_bound` | échec : pinceau hors de x ∈ [−1,5 ; 0,5], y ∈ [−2 ; 2], z ∈ [z_min ; 2] m (repère env), z_min réglé par le curriculum (0,27 m au départ, **modifié**) |
-| `abnormal_robot` | échec : vitesses articulaires au-delà de la limite du solveur |
+| `time_out` | troncature (16 s) |
+| `abnormal_robot` | échec : vitesse d'une articulation du bras au-delà de la limite du solveur |
 
-### Resets
-Deux départs possibles pour le pinceau. **Remplace le tirage d'objet et les pré-prises de Lift.**
-1. **Dans le bocal** : bas du manche 2,5 cm au-dessus de la table, au-dessus du centre du bocal,
-   manche incliné de 0,02 à 0,1 rad vers un cap aléatoire ; la gravité le fait tomber au fond et
-   s'appuyer contre le bord. C'est le départ stocké dans la banque d'états valides de Lift, avec la
-   disposition de la scène et la pose du robot (pas d'interpénétration robot/pinceau, robot à 1 cm
-   au moins du bocal, robot et pinceau à 2 cm au moins au-dessus de la table).
-2. **Couché sur la table** : après la restauration de la banque, une part des environnements
-   (`lay_brush_down`, réglée par le curriculum) sort le pinceau du bocal et le pose à plat, cap
-   aléatoire, centre dans x ∈ [−0,6 ; −0,35], y ∈ [−0,12 ; 0,12], z = 0,29 m (repère env). Le robot
-   des états de la banque reste à 2 cm au moins au-dessus de cette zone.
+### Événements
+- Au démarrage : frottement du robot et du pinceau tiré dans [0,5 ; 1], masse du pinceau ×0,2 à ×2,5,
+  0,01 kg·m² ajouté à chaque terme diagonal de son inertie.
+- Au reset : `reset_from_banks`, une banque tirée à parts égales, puis un état de cette banque.
 
-### Curriculum
-Difficulté adaptative par environnement (`adr`, 0 → 10, promue sur succès). Interpolés avec la
-difficulté moyenne :
-| Grandeur | Difficulté 0 | Difficulté 10 |
-|---|---|---|
-| Gravité | 0 (le pinceau flotte) | −9,81 m/s² |
-| Part des départs couchés | 0 (tous dans le bocal) | 0,5 |
-| `object_out_of_bound` z_min | 0,27 m (pinceau poussé contre la table = échec) | 0 m |
-| Bruit d'observation | nul | ±0,1 rad position, ±0,2 rad/s vitesse, ±1 cm doigts et nuage, ±0,03 quaternion |
-| Poids `action_rate`, `joint_vel` | −1e-4 | −0,1 |
+### Banques de départ
+Fichiers `dali-rl/outputs/reset_banks/<maneuver>/<banque>.pt` (non versionnés) :
+`{"assets": [noms des assets], "state": Tensor[n, d], "bank", "candidates", "failures"}`, états au format de
+`get_reset_state` de Lift (robot puis objets rigides, positions relatives à l'origine de l'environnement).
+| Manœuvre | Banques |
+|---|---|
+| Saisir | `jar_hand_anywhere`, `jar_hand_near_grasp` |
+| Porter | `held_anywhere`, `held_in_jar`, `held_near_target` |
+| Ranger | `held_anywhere`, `held_above_jar`, `held_partly_in_jar` |
 
-### Checkpoints et logs
-RSL-RL, expérience `brush_franka` : `./logs/rsl_rl/brush_franka/<horodatage>_<run_name>/model_<itération>.pt`
-plus les événements TensorBoard, relatif au dossier de lancement (un dossier de `dali-rl/outputs/`).
+### Réseau et logs
+RSL-RL, acteur et critique MLP 512-256-128-64 ELU avec normalisation des observations, écart-type d'action
+prédit (`HeteroscedasticGaussianDistribution`, log, initial 1, borné à [0,001 ; 2]), PPO (32 pas, 5 époques,
+4 mini-lots, lr 1e-4 adaptatif, KL 0,01, clip 0,2, entropie 0,006, γ 0,99, λ 0,95). Expériences
+`brush_grasp_so101`, `brush_carry_so101`, `brush_stow_so101` :
+`./logs/rsl_rl/<expérience>/<horodatage>_<run_name>/model_<itération>.pt`. Métriques ajoutées :
+`Metrics/maneuver/{distance, success, hold}` et `Metrics/bank/<banque>/success_rate` (100 derniers épisodes).
 
-## `Leo-Brush-Franka` — v1 (brouillon)
-
-Politique A : une seule politique de manipulation du pinceau, multi-missions. **Changement majeur
-par rapport à la v0 : la commande `object_pose` est remplacée par la commande `mission`.** Scène,
-fréquences, repères et action inchangés par rapport à la v0.
-
-### Missions
-| Mission | Cible (repère base) | Succès |
-|---|---|---|
-| `saisir` | aucune (zéros) | pinceau tenu en prise standard, soulevé au-dessus de la table |
-| `porter` | position du centre du pinceau | pinceau tenu, à la cible (la v0) |
-| `tremper` | centre de la touche de couleur choisie | pointe en contact avec la touche, puis relevée |
-| `essuyer` | point du bord du bocal | pointe frottée contre le bord, puis relevée |
-| `reposer` | centre du bocal | pinceau debout dans le bocal, doigts ouverts |
-
-La couleur n'est pas vue par A : l'orchestrateur la traduit en position de touche.
-
-### Commande
-`mission` (dim 8) : one-hot de la mission (5) · position cible (3). À l'entraînement, une mission
-est tirée au reset puis, à chaque succès, remplacée par une mission pouvant la suivre
-(ex. `saisir` → `porter` | `tremper`), pour que A apprenne à démarrer depuis l'état laissé par la
-précédente.
-
-### Observations
-Celles de la v0, avec `mission` (8) à la place de `target_object_pose_b` (7) dans le groupe `policy`.
-
-### Récompenses
-Termes de la v0, plus un terme de succès et un terme de progrès par mission, multipliés par le
-masque de la mission active. Le curriculum pondère aussi le tirage des missions.
-
-### État de peinture du pinceau
-Grandeur de la scène partagée avec `Leo-Paint-Franka` : charge ∈ [0 ; 1] et couleur (one-hot 3).
-`tremper` met la charge à 1 et la couleur à celle de la touche ; `essuyer` ramène la charge vers 0.
-A ne l'observe pas.
-
-## `Leo-Paint-Franka` — v0 (brouillon)
+## `Leo-Paint-SO101` — v0 (brouillon)
 
 Politique B : amener la toile de C_t à C_{t+1}, pinceau en main et chargé. Même scène que
-`Leo-Brush-Franka`, plus la toile simulée.
+`Leo-Brush-*-SO101`, plus la toile simulée.
 
 ### Toile
 Image RGB posée sur la feuille blanche, en pixels de taille fixe. Un pas de contrôle dépose sous la
@@ -179,8 +182,8 @@ de la feuille. C_t et C_{t+1} sont générés : C_{t+1} = C_t + 1 à 3 coups tir
 arcs), niveau réglé par le curriculum.
 
 ### Action
-Déplacement relatif de la pose de la pointe (espace opérationnel, IK différentielle), doigts
-verrouillés fermés. Dimensions et échelles à fixer.
+Déplacement relatif de la position de la pointe et de la direction du pinceau (IK différentielle sur les 5
+articulations), mâchoire verrouillée fermée. Dimensions et échelles à fixer.
 
 ### Observations
 | Groupe | Termes |

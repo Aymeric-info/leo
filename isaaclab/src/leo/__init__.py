@@ -1,1 +1,1 @@
-"""Isaac Lab environments for the Leo painting arm."""
+"""Simulated world of the Leo painting arm on Isaac Lab: scenes, props and physics."""
