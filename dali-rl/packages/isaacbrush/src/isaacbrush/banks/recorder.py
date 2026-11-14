@@ -165,12 +165,13 @@ class BankRecorder:
 
 
 def show_banks(env: ManagerBasedRLEnv, bank_dir: Path, banks: list[str], steps: int = 30, rounds: int = 3):
-    """Restore random states of each bank to every environment and simulate them holding the hand still."""
+    """Restore random states of each bank (``<maneuver>/<bank>``) to every environment and simulate them holding the
+    hand still."""
     assets = bank_assets(env)
     all_ids = torch.arange(env.num_envs, device=env.device)
     for bank in banks:
         states = load_bank(bank_dir / f"{bank}.pt", assets, env.device)
-        gripper = -1.0 if bank.startswith(HELD_PREFIX) else 1.0
+        gripper = -1.0 if Path(bank).name.startswith(HELD_PREFIX) else 1.0
         actions = torch.zeros(env.num_envs, env.action_manager.total_action_dim, device=env.device)
         actions[:, -1] = gripper
         print(f"[{bank}] {states.shape[0]} states")

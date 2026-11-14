@@ -1,4 +1,4 @@
-"""Reset term of the brush tasks: random table layout, brush dropped into its jar."""
+"""Event terms of the brush tasks: random table layout with the brush dropped into its jar, added brush inertia."""
 
 from __future__ import annotations
 
@@ -34,6 +34,20 @@ def _place(
     asset.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
     velocity = torch.zeros(len(env_ids), 6, device=env.device)
     asset.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=env_ids)
+
+
+def add_inertia(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    diagonal: tuple[float, float, float],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("object"),
+):
+    """Add to the diagonal of the inertia tensor of a rigid object, in its body frame [kg m^2]."""
+    asset = env.scene[asset_cfg.name]
+    env_ids = slice(None) if env_ids is None else env_ids
+    inertias = asset.data.body_inertia.torch[env_ids].clone()
+    inertias[..., [0, 4, 8]] += torch.tensor(diagonal, device=env.device)
+    asset.set_inertias_index(inertias=inertias, body_ids=slice(None), env_ids=env_ids)
 
 
 def reset_table_layout(

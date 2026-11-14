@@ -18,8 +18,8 @@ from isaaclab.utils.math import quat_apply, quat_from_angle_axis, quat_mul, samp
 
 from leo.brush import scene
 
-from ..mdp.maneuver import SHOULDER, brush_points, sample_carry_targets, standard_grasp_brush_pose
-from . import kinematics
+from .. import kinematics
+from ..mdp.maneuver import brush_points, sample_carry_targets, standard_grasp_brush_pose
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -41,13 +41,19 @@ class BankSettings:
     """Height of the paint dabs above the table [m]."""
 
     hold_angle: float
-    """Moving jaw position when it closes on the brush [rad]."""
+    """Moving jaw position when it touches the brush in the standard grasp [rad]."""
+
+    closed_angle: float
+    """Moving jaw position of the closed gripper without the brush [rad]."""
 
     ready_pose: tuple[float, ...]
     """Arm joint positions of the parking pose and center of the inverse kinematics seeds [rad]."""
 
     open_angle: float = 1.0
     """Moving jaw position of the open gripper [rad]."""
+
+    closed_share: float = 0.5
+    """Share of the empty-hand candidates whose gripper is closed."""
 
     pads_box: tuple[tuple[float, float], tuple[float, float]] = ((0.08, 0.40), (-0.30, 0.30))
     """Range of the pads center x and y in the base frame [m]."""
@@ -93,6 +99,12 @@ class BankSettings:
 
     in_jar_tilt: float = math.radians(4.0)
     """Largest tilt of the brush axis partly in the jar [rad]."""
+
+    above_paint: tuple[float, float, float] = (0.01, 0.01, 0.04)
+    """Horizontal offset of the tip from the paint dab center, lowest and highest tip height above the board [m]."""
+
+    above_paint_tilt: float = math.radians(15.0)
+    """Largest tilt of the brush axis over the paint [rad]."""
 
     ik_margin: float = 0.05
     """Distance kept from the joint limits by the inverse kinematics [rad]."""
@@ -197,6 +209,12 @@ class BankSampler:
         pads_w[:, 2] = self.table_top + sample_uniform(*height, (self.num,), device=self.device)
         return pads_w, quat_apply(random_tilt(self.num, max_tilt, self.device), self.up)
 
+    def empty_jaws(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Jaws of an empty hand, closed for a share of the candidates: closed flag, jaw angle, gripper command."""
+        closed = torch.rand(self.num, device=self.device) < self.settings.closed_share
+        angle = torch.where(closed, self.settings.closed_angle, self.settings.open_angle)
+        return closed, angle, torch.where(closed, -1.0, 1.0)
+
     def hand_for_brush(self, pos_w: torch.Tensor, quat_w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Pads position and grasp axis of the hand holding a brush pose in the standard grasp."""
         top, _ = brush_points(pos_w, quat_w, self.geometry.brush_length).unbind(dim=1)
@@ -256,14 +274,15 @@ class BankSampler:
 
     def jar_hand_anywhere(self) -> tuple[torch.Tensor, torch.Tensor]:
         pads, axis = self.free_hand(self.settings.free_hand_height, self.settings.max_hand_tilt)
-        ok = self.place_hand(pads, axis, self.settings.open_angle)
-        return torch.ones(self.num, device=self.device), ok
+        closed, angle, gripper = self.empty_jaws()
+        ok = self.place_hand(pads, axis, angle)
+        return gripper, ok
 
     def jar_hand_near_grasp(self) -> tuple[torch.Tensor, torch.Tensor]:
         pads, axis = self.hand_for_brush(self.brush.data.root_link_pos_w.torch, self.brush.data.root_link_quat_w.torch)
         lateral, low, high = self.settings.near_grasp_offset
         closed_low, closed_high = self.settings.near_grasp_closed_offset
-        closed = torch.rand(self.num, device=self.device) < 0.5
+        closed, angle, gripper = self.empty_jaws()
 
         # open hand: slid sideways and pulled back toward the base; closed hand: lifted above the brush top
         horizontal = torch.tensor((1.0, 1.0, 0.0), device=self.device)
@@ -273,9 +292,8 @@ class BankSampler:
         lifted = sample_uniform(closed_low, closed_high, (self.num, 1), device=self.device) * axis
         pads = pads + torch.where(closed[:, None], lifted, pulled + sideways)
         axis = quat_apply(random_rotation(self.num, self.settings.near_grasp_tilt, self.device), axis)
-        angle = torch.where(closed, 0.0, self.settings.open_angle)
         ok = self.place_hand(pads, axis, angle)
-        return torch.where(closed, -1.0, 1.0), ok
+        return gripper, ok
 
     def held_anywhere(self) -> tuple[torch.Tensor, torch.Tensor]:
         pads, axis = self.free_hand(self.settings.held_hand_height, self.settings.max_held_tilt)
@@ -293,33 +311,44 @@ class BankSampler:
         return -torch.ones(self.num, device=self.device), ok
 
     def held_near_target(self) -> tuple[torch.Tensor, torch.Tensor]:
-        shoulder = self.robot.data.root_pos_w.torch + torch.tensor(SHOULDER, device=self.device)
         tip, axis = sample_carry_targets(
-            shoulder,
+            self.robot.data.root_pos_w.torch,
             self.command.sheet.data.root_link_pos_w.torch[:, :2],
             self.command.palette.data.root_link_pos_w.torch[:, :2],
             self.command.jar.data.root_link_pos_w.torch[:, :2],
             self.command.cfg,
             self.table_top,
+            self.robot.data.soft_joint_pos_limits.torch[0, self.arm_ids],
         )
         return -torch.ones(self.num, device=self.device), self.held(*self._brush_pose(tip, axis))
 
     def held_above_jar(self) -> tuple[torch.Tensor, torch.Tensor]:
         offset, low, high = self.settings.above_jar
         height = self.geometry.jar_height + sample_uniform(low, high, (self.num,), device=self.device)
-        tip, axis = self._over_jar(offset, height, self.settings.above_jar_tilt)
+        tip, axis = self._over(self._jar(), offset, height, self.settings.above_jar_tilt)
         return -torch.ones(self.num, device=self.device), self.held(*self._brush_pose(tip, axis))
 
     def held_partly_in_jar(self) -> tuple[torch.Tensor, torch.Tensor]:
         offset, low, high = self.settings.in_jar
         height = self.geometry.jar_floor + sample_uniform(low, high, (self.num,), device=self.device)
-        tip, axis = self._over_jar(offset, height, self.settings.in_jar_tilt)
+        tip, axis = self._over(self._jar(), offset, height, self.settings.in_jar_tilt)
         return -torch.ones(self.num, device=self.device), self.held(*self._brush_pose(tip, axis))
 
-    def _over_jar(self, offset: float, height: torch.Tensor, max_tilt: float) -> tuple[torch.Tensor, torch.Tensor]:
-        """Tip position above the jar root and brush axis within a tilt of vertical, in the world frame."""
-        jar = self.command.jar.data.root_link_pos_w.torch
-        tip = jar + torch.stack(
+    def held_above_paint(self) -> tuple[torch.Tensor, torch.Tensor]:
+        offset, low, high = self.settings.above_paint
+        height = sample_uniform(low, high, (self.num,), device=self.device)
+        tip, axis = self._over(self.command.paint_pos_w(), offset, height, self.settings.above_paint_tilt)
+        return -torch.ones(self.num, device=self.device), self.held(*self._brush_pose(tip, axis))
+
+    def _jar(self) -> torch.Tensor:
+        """Jar root position in the world frame, shape (N, 3)."""
+        return self.command.jar.data.root_link_pos_w.torch
+
+    def _over(
+        self, point: torch.Tensor, offset: float, height: torch.Tensor, max_tilt: float
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Tip position above a point and brush axis within a tilt of vertical, in the world frame."""
+        tip = point + torch.stack(
             (
                 sample_uniform(-offset, offset, (self.num,), device=self.device),
                 sample_uniform(-offset, offset, (self.num,), device=self.device),

@@ -48,7 +48,7 @@ def jar_pos(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Ten
 
 
 def maneuver(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
-    """One-hot of the maneuver: grasp, carry, stow, shape (N, 3)."""
+    """One-hot of the maneuver of each environment: grasp, carry, stow, shape (N, 3)."""
     return _command(env, command_name).one_hot
 
 

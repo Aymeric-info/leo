@@ -71,7 +71,8 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
     `& $py -m pytest tests` from `dali-rl/`.
   - Train: set `$env:OMNI_KIT_ACCEPT_EULA = "yes"`, `cd` into the run folder
     `dali-rl/outputs/<date>_<name>` (logs land in `./logs/rsl_rl/<experiment>/`), then
-    `& $il train --rl_library rsl_rl --task Leo-Brush-Carry-SO101 --num_envs <n> --max_iterations <n> --run_name <name>`.
+    `& $py ..\..\scripts\train.py --task Leo-Brush-Carry-SO101 --num_envs <n> --max_iterations <n> --run_name <name>`
+    (same arguments as `isaaclab train --rl_library rsl_rl`, plus the early stop of `dali.early_stop`).
   - Play: `& $il play --rl_library rsl_rl --task Leo-Brush-Carry-SO101 --num_envs 16 --checkpoint <path>\model_<n>.pt --viz kit`.
 - Isaac Sim's first launch and every environment build take minutes (shader and Warp kernel
   compilation, reset-bank prefill); run long commands in the background.

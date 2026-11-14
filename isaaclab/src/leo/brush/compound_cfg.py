@@ -1,4 +1,4 @@
-"""Configuration of rigid props assembled from several primitive shapes (palette with paint, hollow jar)."""
+"""Configuration of rigid props assembled from several primitive shapes (brush, palette with paint, hollow jar)."""
 
 from collections.abc import Callable
 from dataclasses import MISSING

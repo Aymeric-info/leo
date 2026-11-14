@@ -89,12 +89,13 @@ def test_props_rest_on_table_and_brush_tilts_in_jar():
     assert torch.allclose(assets["sheet"].pose[:, 2] - scene.SHEET_SIZE[2] / 2, torch.tensor(scene.TABLE_TOP_Z))
     pose = assets["object"].pose
     axis = quat_apply(pose[:, 3:], torch.tensor([0.0, 0.0, 1.0]).expand(NUM_ENVS, 3))
-    pivot_offset = scene.BRUSH_HALF_LENGTH - scene.BRUSH_RADIUS
+    pivot_offset = maneuver.BANK_LAYOUT["brush_pivot"]
     pivot = pose[:, :3] - pivot_offset * axis
-    # bottom cap center above the jar center, at the upright height, above the jar floor
+    # tuft cap center above the jar center, at the upright height, above the jar floor
     assert torch.allclose(pivot[:, :2], assets["jar"].pose[:, :2], atol=1e-5)
     assert torch.allclose(pivot[:, 2], torch.tensor(scene.BRUSH_IN_JAR_Z - pivot_offset), atol=1e-5)
-    assert pivot[:, 2].min() - scene.BRUSH_RADIUS > scene.TABLE_TOP_Z + scene.JAR_WALL[2]
+    assert pivot_offset == scene.BRUSH_HALF_LENGTH - scene.TUFT_SIZE[0]
+    assert pivot[:, 2].min() - scene.TUFT_SIZE[0] > scene.TABLE_TOP_Z + scene.JAR_WALL[2]
     # tilt within its range, headings spread, handle clear of the walls up to the rim
     tilt = axis[:, 2].clamp(max=1.0).acos()
     assert tilt.min() >= maneuver.BRUSH_IN_JAR_TILT_RANGE[0] - 1e-4

@@ -1,8 +1,8 @@
-"""Simulated world of the brush tasks: the SO-101 arm on a table with a wooden brush, a sheet, a palette and a jar.
+"""Simulated world of the brush tasks: the SO-101 arm on a table with a brush, a sheet, a palette and a jar.
 
-The brush weighs what its wood does and its contacts carry torsional friction; the sheet, palette and jar are
-static props. The contact model of the MuJoCo-Warp solver (friction cone and impedance ratio) is part of the
-world and is applied by every task built on this scene.
+The brush is one rigid body made of a wooden handle, a ferrule and a tuft whose contact is soft; its contacts
+carry torsional friction. The sheet, palette and jar are static props. The contact model of the MuJoCo-Warp
+solver (friction cone and impedance ratio) is part of the world and is applied by every task built on this scene.
 
 The environment frame has its origin on the ground below the arm base, x forward and z up. The arm stands on the
 table, facing +x.
@@ -74,36 +74,77 @@ BRUSH_RADIUS = 0.01
 """Brush handle radius [m]."""
 
 BRUSH_HALF_LENGTH = 0.11
-"""Half length of the brush handle, end caps included [m]."""
+"""Half distance between the brush top (handle end) and its tip (tuft end) [m]."""
+
+FERRULE_SIZE = (0.004, 0.028)
+"""Ferrule radius and length [m]."""
+
+TUFT_SIZE = (0.0035, 0.024)
+"""Tuft radius, and length from the ferrule to the tip [m]."""
+
+HANDLE_LENGTH = 2 * BRUSH_HALF_LENGTH - FERRULE_SIZE[1] - TUFT_SIZE[1]
+"""Length of the brush handle, end caps included [m]."""
 
 WOOD_DENSITY = 600.0
 """Density of the brush wood [kg/m^3]."""
 
-BRUSH_MASS = WOOD_DENSITY * math.pi * BRUSH_RADIUS**2 * (2 * (BRUSH_HALF_LENGTH - BRUSH_RADIUS) + 4 / 3 * BRUSH_RADIUS)
-"""Nominal brush mass, the wood density times the capsule volume [kg]."""
+BRUSH_VOLUME = math.pi * (
+    BRUSH_RADIUS**2 * (HANDLE_LENGTH - 2 * BRUSH_RADIUS + 4 / 3 * BRUSH_RADIUS)
+    + FERRULE_SIZE[0] ** 2 * FERRULE_SIZE[1]
+    + TUFT_SIZE[0] ** 2 * (TUFT_SIZE[1] + TUFT_SIZE[0] / 3)
+)
+"""Volume of the handle, the ferrule and the tuft [m^3]."""
+
+BRUSH_MASS = WOOD_DENSITY * BRUSH_VOLUME
+"""Nominal brush mass, the wood density times the brush volume [kg]."""
 
 BRUSH_CONTACT = MujocoCollisionCfg(condim=4)
 """Brush contact model: tangential and torsional friction, so a contact patch resists spinning about its normal."""
 
-BRUSH_SPAWN_CFG = sim_utils.MultiAssetSpawnerCfg(
-    assets_cfg=[
-        sim_utils.MeshCapsuleCfg(
-            radius=BRUSH_RADIUS,
-            height=2 * (BRUSH_HALF_LENGTH - BRUSH_RADIUS),
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.35, 0.2)),
-            physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.5),
-            collision_props=[PhysxCollisionCfg(contact_offset=0.002)],
-        )
-    ],
+TUFT_CONTACT = MujocoCollisionCfg(condim=4, priority=1, solref=(0.04, 1.0), solimp=(0.5, 0.95, 0.004, 0.5, 2.0))
+"""Tuft contact model: a soft contact that yields under a light press and overrides the surface it touches."""
+
+BRUSH_SPAWN_CFG = CompoundCfg(
+    parts={
+        "handle": CompoundPartCfg(
+            shape=sim_utils.MeshCapsuleCfg(
+                radius=BRUSH_RADIUS,
+                height=HANDLE_LENGTH - 2 * BRUSH_RADIUS,
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.55, 0.35, 0.2), roughness=0.35),
+                physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=0.5),
+                collision_props=[
+                    sim_utils.UsdPhysicsCollisionCfg(),
+                    sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="convexHull"),
+                    PhysxCollisionCfg(contact_offset=0.002),
+                    BRUSH_CONTACT,
+                ],
+            ),
+            pos=(0.0, 0.0, BRUSH_HALF_LENGTH - HANDLE_LENGTH / 2),
+        ),
+        "ferrule": CompoundPartCfg(
+            shape=sim_utils.CylinderCfg(
+                radius=FERRULE_SIZE[0],
+                height=FERRULE_SIZE[1],
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.8, 0.82), metallic=1.0, roughness=0.3),
+                collision_props=[sim_utils.UsdPhysicsCollisionCfg(), BRUSH_CONTACT],
+            ),
+            pos=(0.0, 0.0, BRUSH_HALF_LENGTH - HANDLE_LENGTH - FERRULE_SIZE[1] / 2),
+        ),
+        # capsule whose upper cap sits inside the ferrule and whose lower cap ends at the brush tip
+        "tuft": CompoundPartCfg(
+            shape=sim_utils.CapsuleCfg(
+                radius=TUFT_SIZE[0],
+                height=TUFT_SIZE[1] - TUFT_SIZE[0],
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.05, 0.04, 0.04), roughness=0.9),
+                collision_props=[sim_utils.UsdPhysicsCollisionCfg(), TUFT_CONTACT],
+            ),
+            pos=(0.0, 0.0, -BRUSH_HALF_LENGTH + (TUFT_SIZE[1] + TUFT_SIZE[0]) / 2),
+        ),
+    },
     rigid_props=PhysxRigidBodyCfg(solver_position_iteration_count=16, solver_velocity_iteration_count=0),
-    collision_props=[
-        sim_utils.UsdPhysicsCollisionCfg(),
-        sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="convexHull"),
-        BRUSH_CONTACT,
-    ],
     mass_props=sim_utils.MassCfg(mass=BRUSH_MASS),
 )
-"""Brush handle, a wooden stick along its z axis."""
+"""Brush along its z axis: wooden handle toward +z, then a metal ferrule and a soft tuft ending at the tip."""
 
 ##
 # Sheet
@@ -127,14 +168,14 @@ SHEET_SPAWN_CFG = sim_utils.CuboidCfg(
 PALETTE_SIZE = (0.12, 0.09, 0.008)
 """Palette board extent along x, y, z [m]."""
 
-PAINT_COLORS = ((0.8, 0.1, 0.1), (0.95, 0.8, 0.1), (0.1, 0.25, 0.75))
-"""Colors of the paint dabs."""
+PAINT_COLOR = (0.02, 0.02, 0.02)
+"""Color of the paint dab."""
 
 PAINT_SIZE = (0.012, 0.003)
 """Paint dab radius and thickness [m]."""
 
-PAINT_SPACING = 0.034
-"""Distance between two paint dabs along the palette x axis [m]."""
+PAINT_POS = (0.0, 0.0)
+"""Center of the paint dab along x, y in the palette root frame [m]."""
 
 PALETTE_SPAWN_CFG = CompoundCfg(
     parts={
@@ -146,21 +187,18 @@ PALETTE_SPAWN_CFG = CompoundCfg(
             ),
             pos=(0.0, 0.0, PALETTE_SIZE[2] / 2),
         ),
-        **{
-            f"paint_{index}": CompoundPartCfg(
-                shape=sim_utils.CylinderCfg(
-                    radius=PAINT_SIZE[0],
-                    height=PAINT_SIZE[1],
-                    visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=color),
-                ),
-                pos=((index - 1) * PAINT_SPACING, 0.015, PALETTE_SIZE[2] + PAINT_SIZE[1] / 2),
-            )
-            for index, color in enumerate(PAINT_COLORS)
-        },
+        "paint": CompoundPartCfg(
+            shape=sim_utils.CylinderCfg(
+                radius=PAINT_SIZE[0],
+                height=PAINT_SIZE[1],
+                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=PAINT_COLOR),
+            ),
+            pos=(*PAINT_POS, PALETTE_SIZE[2] + PAINT_SIZE[1] / 2),
+        ),
     },
     **STATIC,
 )
-"""Small wooden palette with three paint dabs, root frame at the center of its bottom face."""
+"""Small wooden palette with one dab of black paint, root frame at the center of its bottom face."""
 
 ##
 # Jar

@@ -1,8 +1,11 @@
-"""SO-101 brush maneuver tasks of policy A: grasp the brush from its jar, carry it to a point, stow it in the jar.
+"""SO-101 brush tasks of policy A: grasp the brush from its jar, carry it or the empty hand to a point (dipping its
+tip in the paint is a carry onto the paint dab), stow the brush in the jar.
 
-The three tasks share the brush world of ``leo.brush.scene``, a joint position action with a binary gripper, the
-same observations and rewards, and differ only by the maneuver command (where the brush top and tip must go) and
-by the banks of recorded states their episodes start from.
+One task plays every maneuver with one policy, the maneuver of each episode drawn by DRATS; a task of a single
+maneuver trains an expert; the mission task plays the maneuvers in a row within one episode, to evaluate the policy
+of every maneuver on a continuous sequence. All share the brush world of ``leo.brush.scene``, a joint position action with a binary
+gripper, the same observations and rewards, and differ only by the maneuver command (where the brush top and tip
+must go) and by the banks of recorded states their episodes start from.
 """
 
 from dataclasses import MISSING
@@ -27,12 +30,22 @@ from leo.brush import scene
 from leo.brush.scene import BrushSceneCfg
 
 from ...banks.samplers import BankSettings
-from ...mdp import observations, rewards
+from ...mdp import events, observations, rewards, terminations
 from ...mdp.actions_cfg import IncrementalJointPositionActionCfg
-from ...mdp.maneuver_cfg import BrushGeometryCfg, ManeuverCommandCfg
+from ...mdp.maneuver_cfg import MANEUVERS, BrushGeometryCfg, ManeuverCommandCfg, MissionStepCfg
 
 RESET_BANK_DIR = Path(__file__).resolve().parents[6] / "outputs" / "reset_banks"
 """Directory holding one folder of reset banks per maneuver."""
+
+MANEUVER_BANKS = {
+    "grasp": ["jar_hand_near_grasp", "jar_hand_anywhere"],
+    "carry": ["held_near_target", "jar_hand_anywhere", "held_anywhere", "held_in_jar", "held_above_paint"],
+    "stow": ["held_partly_in_jar", "held_above_jar"],
+}
+"""Reset banks of each maneuver, from the nearest to the farthest from the goal."""
+
+SUCCESS_RADIUS = {"grasp": (0.015, 0.015), "carry": (0.015, 0.015), "stow": (0.08, 0.02)}
+"""Distance of the brush top and of its tip to their target under which each maneuver may succeed [m]."""
 
 ##
 # Geometry
@@ -46,6 +59,8 @@ GEOMETRY = BrushGeometryCfg(
     jar_floor=scene.JAR_WALL[2],
     jar_height=scene.JAR_WALL[1],
     table_top=scene.TABLE_TOP_Z,
+    paint_pos=(*scene.PAINT_POS, scene.PALETTE_SIZE[2]),
+    paint_radius=scene.PAINT_SIZE[0],
 )
 """Brush, hand and jar geometry of the maneuver terms."""
 
@@ -55,14 +70,14 @@ FINGER_SENSORS = ["fixed_jaw_object_s", "moving_jaw_object_s"]
 GRIPPER_OPEN = 1.0
 """Moving jaw target of the open gripper [rad]."""
 
-GRIPPER_CLOSED = 0.0
-"""Moving jaw target of the closed gripper [rad]."""
+GRIPPER_CLOSED = -0.10
+"""Moving jaw target of the closed gripper, past the brush so that the jaw squeezes it [rad]."""
 
 GRIP_HOLD_ANGLE = 0.002
-"""Moving jaw position when it closes on the brush, held in the pocket between the jaws [rad]."""
+"""Moving jaw position when it touches the brush in the standard grasp [rad]."""
 
-BRUSH_ADDED_INERTIA = 0.01
-"""Inertia added to each diagonal term of the brush inertia tensor [kg m^2]."""
+BRUSH_ADDED_INERTIA = (3e-4, 3e-4, 3e-4)
+"""Inertia added to the brush about its two transverse axes, then about its own axis [kg m^2]."""
 
 ##
 # Control
@@ -105,7 +120,7 @@ BANK_LAYOUT = {
     "prop_gap_range": PROP_GAP_RANGE,
     "prop_x_range": PROP_X_RANGE,
     "brush_tilt_range": BRUSH_IN_JAR_TILT_RANGE,
-    "brush_pivot": scene.BRUSH_HALF_LENGTH - scene.BRUSH_RADIUS,
+    "brush_pivot": scene.BRUSH_HALF_LENGTH - scene.TUFT_SIZE[0],
 }
 """Table layout and brush drop of the recorded states."""
 
@@ -114,19 +129,71 @@ BANK_SETTINGS = BankSettings(
     jar_inner_radius=scene.JAR_INNER_RADIUS,
     palette_top=scene.PALETTE_SIZE[2] + scene.PAINT_SIZE[1],
     hold_angle=GRIP_HOLD_ANGLE,
+    closed_angle=GRIPPER_CLOSED,
     ready_pose=tuple(scene.READY_JOINT_POS[name] for name in scene.ARM_JOINTS),
 )
 """Ranges of the recorded candidate states."""
 
 ##
+# Curriculum
+##
+
+CURRICULUM = {"threshold": 0.7, "step": 0.05, "window": 512, "initial_level": 0.0, "initial_share": 0.8}
+"""Share of the first bank at the start, and success rate over ``window`` finished episodes raising the level by ``step``."""
+
+##
 # Rewards
 ##
+
+TARGET_WEIGHT = 1.0
+"""Weight of the target reward."""
+
+REACH_WEIGHT = 0.5
+"""Weight of the grasp reward."""
 
 TARGET_STD = 0.1
 """Distance scale of the target reward [m]."""
 
-REACH_STD = 0.01
+REACH_STD = 0.04
 """Distance scale of the grasp reward [m]."""
+
+
+
+##
+# Maneuver sampling
+##
+
+EXPERT_RETURNS = {"grasp": 20.12, "carry": 20.61, "stow": 19.08}
+"""Best mean episode return of the expert of each maneuver."""
+
+DRATS = {
+    "temperature": 0.2,
+    "step": 0.1,
+    "floor": 1.0 / (4 * len(MANEUVER_BANKS)),
+    "window": 1024,
+    "references": EXPERT_RETURNS,
+}
+"""DRATS draw of the maneuvers: inverse temperature, mirror-ascent step, least probability, finished episodes per
+update, least reference return of each maneuver."""
+
+
+##
+# Mission
+##
+
+SHEET_POINT_HEIGHT = (0.03, 0.06)
+"""Range of the tip height above the table of the mission's point over the sheet [m]."""
+
+MISSION = [
+    MissionStepCfg(name="grasp", maneuver="grasp"),
+    MissionStepCfg(name="to_paint", maneuver="carry", targets=["above_paint"]),
+    MissionStepCfg(name="dip", maneuver="carry", targets=["paint", "above_paint"]),
+    MissionStepCfg(name="to_sheet", maneuver="carry", targets=["sheet"], tip_height=SHEET_POINT_HEIGHT),
+    MissionStepCfg(name="to_jar", maneuver="carry", targets=["jar"]),
+    MissionStepCfg(name="stow", maneuver="stow"),
+]
+"""Test mission: grasp the brush, carry it above the paint, dip it, carry it a little above the sheet, then above
+the jar, and stow it."""
 
 
 @configclass
@@ -134,14 +201,18 @@ class ManeuverCommandsCfg:
     """Targets of the brush top and tip."""
 
     maneuver = ManeuverCommandCfg(
-        maneuver=MISSING,
+        maneuvers=MISSING,
         geometry=GEOMETRY,
+        arm_joints=list(scene.ARM_JOINTS),
         finger_sensors=FINGER_SENSORS,
-        success_radius=MISSING,
+        success_radius=SUCCESS_RADIUS,
         sheet_size=scene.SHEET_SIZE[:2],
         palette_size=scene.PALETTE_SIZE[:2],
         jar_radius=scene.JAR_RADIUS,
         carry_tip_height=(0.03, 0.15),
+        near_start_banks=["carry/held_near_target"],
+        free_hand_banks=["carry/jar_hand_anywhere"],
+        paint_banks=["carry/held_above_paint"],
     )
 
 
@@ -198,32 +269,36 @@ class ManeuverObservationsCfg:
 
 @configclass
 class ManeuverRewardsCfg:
-    """Same terms and weights for every maneuver."""
+    """Same terms and weights for every maneuver; only carry and stow end on a drop, only stow asks for a release."""
 
-    target_dist = RewTerm(func=rewards.target_dist, weight=1.0, params={"std": TARGET_STD})
-    reach = RewTerm(func=rewards.reach, weight=0.5, params={"std": REACH_STD})
+    target_dist = RewTerm(func=rewards.target_dist, weight=TARGET_WEIGHT, params={"std": TARGET_STD})
+    reach = RewTerm(func=rewards.reach, weight=REACH_WEIGHT, params={"std": REACH_STD})
     action_rate = RewTerm(func=envs_mdp.action_rate_l2, weight=-1e-2)
     joint_vel = RewTerm(
         func=envs_mdp.joint_vel_l2,
         weight=-1e-1,
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=list(scene.ARM_JOINTS))},
     )
+    gripper_switch = RewTerm(func=rewards.gripper_switch, weight=-0.2)
+    release = RewTerm(func=rewards.release, weight=10.0)
+    dropped = RewTerm(func=envs_mdp.is_terminated_term, weight=-50.0, params={"term_keys": "brush_dropped"})
 
 
 @configclass
 class ManeuverTerminationsCfg:
-    """Episode ends: time out, or joint velocities beyond the solver limit."""
+    """Episode ends: time out, joint velocities beyond the solver limit, or brush dropped before its release."""
 
     time_out = DoneTerm(func=envs_mdp.time_out, time_out=True)
     abnormal_robot = DoneTerm(
         func=lift_mdp.abnormal_robot_state,
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=list(scene.ARM_JOINTS))},
     )
+    brush_dropped = DoneTerm(func=terminations.brush_dropped, params={"maneuvers": ["carry", "stow"]})
 
 
 @configclass
 class ManeuverEventCfg:
-    """Physics randomization and the banked starts."""
+    """Physics randomization and the banked starts, maneuver drawn first."""
 
     robot_physics_material = EventTerm(
         func=envs_mdp.randomize_rigid_body_material,
@@ -247,16 +322,6 @@ class ManeuverEventCfg:
             "num_buckets": 250,
         },
     )
-    object_physics_inertia = EventTerm(
-        func=envs_mdp.randomize_rigid_body_inertia,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("object"),
-            "inertia_distribution_params": [BRUSH_ADDED_INERTIA, BRUSH_ADDED_INERTIA],
-            "operation": "add",
-            "diagonal_only": True,
-        },
-    )
     object_scale_mass = EventTerm(
         func=envs_mdp.randomize_rigid_body_mass,
         mode="startup",
@@ -266,17 +331,23 @@ class ManeuverEventCfg:
             "operation": "scale",
         },
     )
+    # after the mass scaling, which rescales the whole inertia tensor
+    object_physics_inertia = EventTerm(
+        func=events.add_inertia,
+        mode="startup",
+        params={"asset_cfg": SceneEntityCfg("object"), "diagonal": BRUSH_ADDED_INERTIA},
+    )
 
     reset_from_banks = EventTerm(
         func="isaacbrush.mdp.reset_banks:MultiResetManager",
         mode="reset",
-        params={"bank_dir": MISSING, "banks": MISSING},
+        params={"bank_dir": str(RESET_BANK_DIR), "maneuvers": MISSING},
     )
 
 
 @configclass
 class BrushManeuverEnvCfg(ManagerBasedRLEnvCfg):
-    """Shared settings of the grasp, carry and stow tasks."""
+    """Shared settings of the brush tasks; the maneuvers of a task and their banks are set by its subclass."""
 
     scene: BrushSceneCfg = BrushSceneCfg(num_envs=1024, env_spacing=2.0, replicate_physics=True)
     observations: ManeuverObservationsCfg = ManeuverObservationsCfg()
@@ -286,11 +357,12 @@ class BrushManeuverEnvCfg(ManagerBasedRLEnvCfg):
     terminations: ManeuverTerminationsCfg = ManeuverTerminationsCfg()
     events: ManeuverEventCfg = ManeuverEventCfg()
 
-    maneuver: str = MISSING
-    """Maneuver of the task, also the name of its folder of reset banks."""
+    maneuvers: dict[str, list[str]] = MISSING
+    """Maneuvers of the task and their reset banks (the files of the maneuver's folder), from the nearest to the
+    farthest from the goal; equal probabilities at full curriculum level."""
 
-    banks: list[str] = MISSING
-    """Reset banks of the task, drawn with equal probability."""
+    drats: dict | None = None
+    """DRATS draw of the maneuvers, see :data:`DRATS`; ``None`` draws them with equal probabilities."""
 
     def __post_init__(self):
         self.decimation = CONTROL_DECIMATION
@@ -305,49 +377,70 @@ class BrushManeuverEnvCfg(ManagerBasedRLEnvCfg):
             physics.solver_cfg.impratio = scene.FRICTION_IMPRATIO
         self.sim.default_visualizer_cfg = VisualizerCfg(eye=(1.2, -1.2, 0.8), lookat=(0.25, 0.0, 0.3))
 
-        self.commands.maneuver.maneuver = self.maneuver
-        self.events.reset_from_banks.params["bank_dir"] = str(RESET_BANK_DIR / self.maneuver)
-        self.events.reset_from_banks.params["banks"] = list(self.banks)
+        self.commands.maneuver.maneuvers = list(self.maneuvers)
+        self.events.reset_from_banks.params["maneuvers"] = {name: list(banks) for name, banks in self.maneuvers.items()}
+        self.events.reset_from_banks.params["curriculum"] = dict(CURRICULUM)
+        self.events.reset_from_banks.params["drats"] = dict(self.drats) if self.drats else None
 
     def play_mode(self):
         super().play_mode()
         self.scene.num_envs = 16
         self.commands.maneuver.debug_vis = True
+        self.events.reset_from_banks.params["curriculum"] = None
+        self.events.reset_from_banks.params["drats"] = None
+
+
+@configclass
+class BrushEnvCfg(BrushManeuverEnvCfg):
+    """Policy A: grasp, carry and stow with one policy, the maneuver of each episode drawn by DRATS."""
+
+    maneuvers: dict[str, list[str]] = MANEUVER_BANKS
+    drats: dict | None = DRATS
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 4096
 
 
 @configclass
 class BrushGraspEnvCfg(BrushManeuverEnvCfg):
     """Grasp the brush standing in its jar: bring the hand to the standard grasp and close the jaws."""
 
-    maneuver: str = "grasp"
-    banks: list[str] = ["jar_hand_anywhere", "jar_hand_near_grasp"]
-
-    def __post_init__(self):
-        super().__post_init__()
-        self.commands.maneuver.success_radius = (0.015, 0.015)
+    maneuvers: dict[str, list[str]] = {"grasp": MANEUVER_BANKS["grasp"]}
 
 
 @configclass
 class BrushCarryEnvCfg(BrushManeuverEnvCfg):
-    """Carry the held brush to a tip position B above the sheet, the palette or the jar, the axis near vertical."""
+    """Carry the held brush to tip positions B above the sheet, the palette or the jar, the axis near vertical.
 
-    maneuver: str = "carry"
-    banks: list[str] = ["held_anywhere", "held_in_jar", "held_near_target"]
+    A share of the episodes starts with an empty hand, which is carried to the pose it would hold the brush in.
+    Another share starts above the paint and dips the brush: tip pressed in the paint dab, then lifted above it.
+    """
 
-    def __post_init__(self):
-        super().__post_init__()
-        self.commands.maneuver.success_radius = (0.015, 0.015)
-        self.commands.maneuver.near_start_banks = ["held_near_target"]
+    maneuvers: dict[str, list[str]] = {"carry": MANEUVER_BANKS["carry"]}
 
 
 @configclass
 class BrushStowEnvCfg(BrushManeuverEnvCfg):
-    """Stow the held brush in its jar, tip down, and let go of it."""
+    """Stow the held brush in its jar, tip down, and let go of it softly."""
 
-    maneuver: str = "stow"
-    banks: list[str] = ["held_anywhere", "held_above_jar", "held_partly_in_jar"]
+    maneuvers: dict[str, list[str]] = {"stow": MANEUVER_BANKS["stow"]}
+
+
+@configclass
+class BrushMissionEnvCfg(BrushManeuverEnvCfg):
+    """Play the steps of a mission in a row, without reset, each started once the previous one succeeds; the episode
+    starts from the banks of the first step's maneuver and succeeds with its last step."""
+
+    mission: list[MissionStepCfg] = MISSION
+    """Steps of the mission, see :data:`MISSION`."""
+
+    maneuvers: dict[str, list[str]] = {MISSION[0].maneuver: MANEUVER_BANKS[MISSION[0].maneuver]}
 
     def __post_init__(self):
         super().__post_init__()
-        self.commands.maneuver.success_radius = (0.06, 0.02)
-        self.commands.maneuver.success_hold = False
+        self.episode_length_s = len(self.mission) * EPISODE_LENGTH
+        played = {step.maneuver for step in self.mission}
+        self.commands.maneuver.maneuvers = [name for name in MANEUVERS if name in played]
+        self.commands.maneuver.mission = list(self.mission)
+        self.events.reset_from_banks.params["curriculum"] = None

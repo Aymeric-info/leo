@@ -41,7 +41,14 @@ def start_server() -> str:
             "--host", "127.0.0.1", "--port", str(PORT),
         ]  # fmt: skip
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        subprocess.Popen(cmd, cwd=STORE, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(STORE / "server.log", "ab") as log:
+            try:  # leave the kernel's job object so the server outlives it
+                subprocess.Popen(
+                    cmd, cwd=STORE, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB,
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                )  # fmt: skip
+            except OSError:
+                subprocess.Popen(cmd, cwd=STORE, creationflags=flags, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         for _ in range(60):
             if server_up():
                 break
