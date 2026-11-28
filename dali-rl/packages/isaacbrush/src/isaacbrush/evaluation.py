@@ -4,7 +4,8 @@ maneuver of the task.
 Each bank is played alone, one episode per environment and per round, with the policy taken deterministically.
 The outcome of an episode is read from the maneuver command: the sticky success flag, whether the success condition
 still held when the episode ended, the final distance to the target, the held flag and whether the episode ended on
-an abnormal robot state or on a dropped brush. A mission task also reports, for each of its steps, the share of the
+an abnormal robot state or on a dropped brush. The return of each episode is summed from the reward manager, in
+total and per reward term, beside its upper bound. A mission task also reports, for each of its steps, the share of the
 episodes that completed it and the time it took.
 
 The policy is either one network for every maneuver, or one network per maneuver switched at each change of
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING
 
 import torch
@@ -37,6 +38,12 @@ MISSION_PASS_RATE = 0.8
 OUTCOMES = ("success", "final_success", "hold", "distance", "abnormal", "dropped")
 """Per-episode outcomes, in the order :func:`summarize` takes them."""
 
+ONCE_TERMS = {"release": "stow"}
+"""Reward terms paid at most once per episode, and the maneuver that pays each."""
+
+PAINT_TERMS = ("paint_precision",)
+"""Reward terms paid only while the target is in the paint."""
+
 
 @dataclass
 class BankResult:
@@ -53,6 +60,9 @@ class BankResult:
     abnormal_rate: float
     dropped_rate: float
     passed: bool
+    episode_return: float = 0.0
+    max_return: float = 0.0
+    return_terms: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -69,7 +79,7 @@ class StepResult:
 class MissionResult(BankResult):
     """Outcome of the missions started from one bank: that of their last step, then of each step."""
 
-    steps: list[StepResult]
+    steps: list[StepResult] = field(default_factory=list)
 
 
 def wilson_interval(successes: int, total: int, z: float = 1.96) -> tuple[float, float]:
@@ -83,6 +93,25 @@ def wilson_interval(successes: int, total: int, z: float = 1.96) -> tuple[float,
     return max(0.0, center - half), min(1.0, center + half)
 
 
+def max_return(env: ManagerBasedRLEnv, maneuvers: Sequence[str], dips: bool = False) -> float:
+    """Upper bound of the return of an episode playing ``maneuvers``: every per-step reward term of positive weight at
+    its largest value, 1, over the whole episode, the terms of :data:`PAINT_TERMS` only when the episode ``dips``, and
+    each term of :data:`ONCE_TERMS` paid once by its maneuver."""
+    manager = env.reward_manager
+    total = 0.0
+    for name in manager.active_terms:
+        weight = manager.get_term_cfg(name).weight
+        if weight <= 0.0:
+            continue
+        if name in ONCE_TERMS:
+            total += weight * env.step_dt if ONCE_TERMS[name] in maneuvers else 0.0
+        elif name in PAINT_TERMS:
+            total += weight * env.max_episode_length_s if dips else 0.0
+        else:
+            total += weight * env.max_episode_length_s
+    return total
+
+
 def summarize(
     bank: str,
     success: torch.Tensor,
@@ -92,8 +121,16 @@ def summarize(
     abnormal: torch.Tensor,
     dropped: torch.Tensor,
     pass_rate: float = PASS_RATE,
+    returns: Mapping[str, torch.Tensor] | None = None,
+    return_bound: float = 0.0,
 ) -> BankResult:
-    """Result of a bank from the per-episode outcomes, each of shape (episodes,)."""
+    """Result of a bank from the per-episode outcomes, each of shape (episodes,).
+
+    Args:
+        returns: Return of each episode per reward term, each of shape (episodes,).
+        return_bound: Upper bound of the return of an episode, see :func:`max_return`.
+    """
+    terms = {name: value.mean().item() for name, value in (returns or {}).items()}
     total = len(success)
     low, high = wilson_interval(int(success.sum()), total)
     rate = success.float().mean().item()
@@ -109,6 +146,9 @@ def summarize(
         abnormal_rate=abnormal.float().mean().item(),
         dropped_rate=dropped.float().mean().item(),
         passed=rate > pass_rate,
+        episode_return=sum(terms.values()),
+        max_return=return_bound,
+        return_terms=terms,
     )
 
 
@@ -118,6 +158,8 @@ def summarize_mission(
     outcomes: dict[str, torch.Tensor],
     step_dt: float,
     pass_rate: float = MISSION_PASS_RATE,
+    returns: Mapping[str, torch.Tensor] | None = None,
+    return_bound: float = 0.0,
 ) -> MissionResult:
     """Result of the missions started from a bank.
 
@@ -129,8 +171,10 @@ def summarize_mission(
             (episodes, steps).
         step_dt: Duration of a control step [s].
         pass_rate: Success rate the bank must exceed.
+        returns: Return of each episode per reward term, each of shape (episodes,).
+        return_bound: Upper bound of the return of an episode, see :func:`max_return`.
     """
-    result = summarize(bank, *(outcomes[name] for name in OUTCOMES), pass_rate)
+    result = summarize(bank, *(outcomes[name] for name in OUTCOMES), pass_rate, returns, return_bound)
     completed_at = outcomes["completed_at"]
     # control step each mission step started at: the end of the previous one
     started_at = torch.cat((torch.zeros_like(completed_at[:, :1]), completed_at[:, :-1]), dim=1)
@@ -168,9 +212,10 @@ def play_episodes(env, policy: Callable, bank: str, rounds: int) -> dict[str, to
         rounds: Number of episodes per environment.
 
     Returns:
-        Per-episode outcomes of :data:`OUTCOMES`, each of shape (episodes,); with a mission, also ``completed_at``,
-        the control step of the episode each mission step was completed at, -1 when it was not, shape
-        (episodes, steps).
+        Per-episode outcomes of :data:`OUTCOMES`, each of shape (episodes,); ``returns``, the return of each episode
+        per reward term in the order of the reward manager, shape (episodes, terms); with a mission, also
+        ``completed_at``, the control step of the episode each mission step was completed at, -1 when it was not,
+        shape (episodes, steps).
     """
     base: ManagerBasedRLEnv = env.unwrapped
     command: ManeuverCommand = base.command_manager.get_term("maneuver")
@@ -179,7 +224,8 @@ def play_episodes(env, policy: Callable, bank: str, rounds: int) -> dict[str, to
     steps = len(command.cfg.mission or [])
 
     num, device = base.num_envs, base.device
-    names = OUTCOMES + (("completed_at",) if steps else ())
+    terms = len(base.reward_manager.active_terms)
+    names = OUTCOMES + ("returns",) + (("completed_at",) if steps else ())
     outcomes = {name: [] for name in names}
     for _ in range(rounds):
         env.reset()
@@ -192,6 +238,7 @@ def play_episodes(env, policy: Callable, bank: str, rounds: int) -> dict[str, to
             "distance": torch.zeros(num, device=device),
             "abnormal": torch.zeros(num, dtype=torch.bool, device=device),
             "dropped": torch.zeros(num, dtype=torch.bool, device=device),
+            "returns": torch.zeros(num, terms, device=device),
         }
         if steps:
             episode["completed_at"] = torch.full((num, steps), -1, dtype=torch.long, device=device)
@@ -210,6 +257,8 @@ def play_episodes(env, policy: Callable, bank: str, rounds: int) -> dict[str, to
                 newly &= ~finished[:, None]
                 episode["completed_at"][newly] = base.episode_length_buf[:, None].expand(num, steps)[newly]
             obs, _, dones, _ = env.step(policy(obs))
+            # weighted reward of each term at this step, kept through the resets of the step
+            episode["returns"][~finished] += base.reward_manager._step_reward[~finished] * base.step_dt
             ended = dones.bool() & ~finished
             before["abnormal"] = _ended_by(base, "abnormal_robot")
             before["dropped"] = _ended_by(base, "brush_dropped")
@@ -233,14 +282,19 @@ def play_bank(env, policy: Callable, bank: str, rounds: int, pass_rate: float | 
             mission, when ``None``.
     """
     base: ManagerBasedRLEnv = env.unwrapped
-    mission = base.command_manager.get_term("maneuver").cfg.mission
+    command_cfg = base.command_manager.get_term("maneuver").cfg
+    mission = command_cfg.mission
     outcomes = play_episodes(env, policy, bank, rounds)
+    returns = dict(zip(base.reward_manager.active_terms, outcomes["returns"].unbind(dim=1)))
     if mission is None:
         rate = PASS_RATE if pass_rate is None else pass_rate
-        return summarize(bank, *(outcomes[name] for name in OUTCOMES), rate)
+        bound = max_return(base, [bank.split("/")[0]], bank in command_cfg.paint_banks)
+        return summarize(bank, *(outcomes[name] for name in OUTCOMES), rate, returns, bound)
     rate = MISSION_PASS_RATE if pass_rate is None else pass_rate
     steps = [(step.name, step.maneuver) for step in mission]
-    return summarize_mission(bank, steps, outcomes, base.step_dt, rate)
+    dips = any("paint" in step.targets for step in mission)
+    bound = max_return(base, [step.maneuver for step in mission], dips)
+    return summarize_mission(bank, steps, outcomes, base.step_dt, rate, returns, bound)
 
 
 def evaluate(

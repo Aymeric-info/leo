@@ -31,6 +31,15 @@ def reach(env: ManagerBasedRLEnv, std: float, command_name: str = "maneuver") ->
     return hold * held * (1.0 - torch.tanh(command.grasp_gap() / std)) + (1.0 - hold) * (1.0 - held)
 
 
+def paint_precision(env: ManagerBasedRLEnv, std: float, command_name: str = "maneuver") -> torch.Tensor:
+    """1 - tanh(e / std) while the current target is in the paint, 1 once it has been reached in the maneuver, 0
+    otherwise, where e is the distance of the brush tip to its target."""
+    command: ManeuverCommand = env.command_manager.get_term(command_name)
+    error = torch.linalg.norm(command.target_offset_b()[:, 1], dim=-1)
+    precision = command.in_paint.float() * (1.0 - torch.tanh(error / std))
+    return torch.where(command.dipped, torch.ones_like(precision), precision)
+
+
 def release(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
     """Let go of the brush when its release is asked for, the more softly the better; paid once per episode.
 

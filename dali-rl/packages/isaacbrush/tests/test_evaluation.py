@@ -9,6 +9,7 @@ import torch
 from isaacbrush.evaluation import (
     MISSION_PASS_RATE,
     PASS_RATE,
+    max_return,
     report,
     summarize,
     summarize_mission,
@@ -94,6 +95,32 @@ def test_a_step_no_episode_completed_has_no_time():
     outcomes.update(distance=torch.zeros(2), completed_at=torch.tensor([[4, -1], [-1, -1]]))
     result = summarize_mission("bank", [("grasp", "grasp"), ("stow", "stow")], outcomes, step_dt=0.1)
     assert result.steps[1].completed_rate == 0.0 and result.steps[1].time is None
+
+
+def test_the_return_is_the_sum_of_its_terms():
+    ones, zeros = torch.ones(4, dtype=torch.bool), torch.zeros(4, dtype=torch.bool)
+    returns = {"target_dist": torch.tensor([10.0, 12.0, 14.0, 16.0]), "joint_vel": torch.full((4,), -1.0)}
+    result = summarize("bank", ones, ones, ones, torch.zeros(4), zeros, zeros, returns=returns, return_bound=24.0)
+    assert result.return_terms == pytest.approx({"target_dist": 13.0, "joint_vel": -1.0})
+    assert result.episode_return == pytest.approx(12.0) and result.max_return == 24.0
+
+
+def _env_rewarding(weights: dict[str, float]) -> SimpleNamespace:
+    """Stand-in of an environment of 16 s at 10 Hz whose reward terms have ``weights``."""
+    manager = SimpleNamespace(
+        active_terms=list(weights), get_term_cfg=lambda name: SimpleNamespace(weight=weights[name])
+    )
+    return SimpleNamespace(reward_manager=manager, step_dt=0.1, max_episode_length_s=16.0)
+
+
+def test_the_largest_return_pays_each_positive_term_every_step_and_the_release_once_in_stow():
+    env = _env_rewarding(
+        {"target_dist": 1.0, "reach": 0.5, "paint_precision": 2.0, "joint_vel": -0.1, "release": 10.0}
+    )
+    assert max_return(env, ["carry"]) == pytest.approx(24.0)
+    assert max_return(env, ["stow"]) == pytest.approx(25.0)
+    # the paint term counts only for an episode that dips
+    assert max_return(env, ["carry"], dips=True) == pytest.approx(56.0)
 
 
 def _env_playing(maneuver_ids: list[int], maneuvers: list[str]) -> SimpleNamespace:

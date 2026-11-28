@@ -12,6 +12,9 @@ dependencies = [
     "leo",
     "isaaclab",
     "isaaclab-tasks",
+    "imageio",
+    "imageio-ffmpeg",
+    "pillow",
 ]
 
 [project.entry-points."isaaclab.tasks"]

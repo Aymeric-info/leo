@@ -8,6 +8,8 @@ the point, two for the axis direction.
 
 from __future__ import annotations
 
+import functools
+
 import torch
 
 JOINT_ORIGINS = (
@@ -41,8 +43,9 @@ def rotation_from_rpy(roll: float, pitch: float, yaw: float) -> torch.Tensor:
     )
 
 
+@functools.lru_cache(maxsize=None)
 def _origin_transforms(dtype: torch.dtype, device: torch.device | str) -> torch.Tensor:
-    """Joint origin transforms, shape (5, 4, 4)."""
+    """Joint origin transforms, shape (5, 4, 4); shared between calls, not to be written to."""
     transforms = torch.eye(4, dtype=dtype, device=device).repeat(len(JOINT_ORIGINS), 1, 1)
     for index, (x, y, z, roll, pitch, yaw) in enumerate(JOINT_ORIGINS):
         transforms[index, :3, :3] = rotation_from_rpy(roll, pitch, yaw).to(dtype=dtype, device=device)

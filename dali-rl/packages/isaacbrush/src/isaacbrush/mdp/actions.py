@@ -31,6 +31,17 @@ class IncrementalJointPositionAction(JointAction):
         # environments whose target restarts from the joint positions at the next action
         self._restart = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
 
+    @property
+    def target(self) -> torch.Tensor:
+        """Position target of the joints, shape (num_envs, num_joints): their position where it restarts."""
+        joint_pos = self._asset.data.joint_pos.torch[:, self._joint_ids]
+        return torch.where(self._restart[:, None], joint_pos, self._target)
+
+    def restore(self, env_ids: torch.Tensor, target: torch.Tensor):
+        """Set the position target of some environments, in place of its restart from the joint positions."""
+        self._target[env_ids] = target
+        self._restart[env_ids] = False
+
     def process_actions(self, actions: torch.Tensor):
         super().process_actions(actions)
         joint_pos = self._asset.data.joint_pos.torch[:, self._joint_ids]

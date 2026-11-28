@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from isaacbrush.mdp.curriculum import BankCurriculum
+from isaacbrush.mdp.curriculum import BankCurriculum, maneuver_settings
 from isaacbrush.tasks.so101 import maneuver_env_cfg as maneuver
 
 
@@ -107,7 +107,7 @@ def test_task_orders_its_banks_under_the_curriculum_and_play_mode_drops_it(cfg):
     assert params["curriculum"] == maneuver.CURRICULUM
     for name, banks in env_cfg.maneuvers.items():
         assert banks == maneuver.MANEUVER_BANKS[name]
-        curriculum = BankCurriculum(len(banks), **params["curriculum"])
+        curriculum = BankCurriculum(len(banks), **maneuver_settings(params["curriculum"], name))
         assert curriculum.probs()[0].item() == pytest.approx(maneuver.CURRICULUM["initial_share"])
     env_cfg.play_mode()
     assert env_cfg.events.reset_from_banks.params["curriculum"] is None
@@ -121,3 +121,11 @@ def test_only_the_task_of_every_maneuver_draws_them_by_drats():
         env_cfg = cfg()
         assert len(env_cfg.maneuvers) == 1
         assert env_cfg.events.reset_from_banks.params["drats"] is None
+
+
+def test_every_maneuver_has_its_own_threshold():
+    settings = maneuver.CURRICULUM
+    assert set(settings["threshold"]) == set(maneuver.MANEUVER_BANKS)
+    for name, threshold in settings["threshold"].items():
+        assert maneuver_settings(settings, name)["threshold"] == threshold
+        assert maneuver_settings(settings, name)["window"] == settings["window"]

@@ -25,7 +25,7 @@ from isaaclab.managers import EventTermCfg, ManagerTermBase
 
 from isaaclab_tasks.core.lift.mdp.utils import set_reset_state
 
-from .curriculum import BankCurriculum
+from .curriculum import BankCurriculum, maneuver_settings
 from .drats import DratsSampler
 from .maneuver_cfg import MANEUVERS
 
@@ -76,7 +76,8 @@ class MultiResetManager(ManagerTermBase):
         self.bank_names = bank_keys(maneuvers)
         curriculum = cfg.params.get("curriculum")
         self.curricula = [
-            BankCurriculum(len(banks), **curriculum) if curriculum else None for banks in maneuvers.values()
+            BankCurriculum(len(banks), **maneuver_settings(curriculum, name)) if curriculum else None
+            for name, banks in maneuvers.items()
         ]
         drats = cfg.params.get("drats")
         self.drats = DratsSampler(self.maneuver_names, **drats) if drats else None

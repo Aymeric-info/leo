@@ -7,12 +7,23 @@ mixed with the equal draw so that the first bank starts at ``initial_share`` of 
 from the start. The level rises by ``step`` each time the success rate over a window of finished episodes reaches
 ``threshold``.
 
-One instance holds the state of one maneuver: a policy trained on several maneuvers keeps one per maneuver.
+One instance holds the state of one maneuver: a policy trained on several maneuvers keeps one per maneuver, each with
+its own threshold (see :func:`maneuver_settings`).
 """
 
 from __future__ import annotations
 
 import torch
+
+
+def maneuver_settings(curriculum: dict, maneuver: str) -> dict:
+    """Settings of the curriculum of one maneuver: those shared by every maneuver, and the threshold of this one.
+
+    Args:
+        curriculum: Shared settings of :class:`BankCurriculum`, ``threshold`` mapping each maneuver to its threshold.
+        maneuver: Name of the maneuver.
+    """
+    return {**curriculum, "threshold": curriculum["threshold"][maneuver]}
 
 
 class BankCurriculum:

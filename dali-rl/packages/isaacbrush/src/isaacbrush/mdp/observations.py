@@ -9,6 +9,8 @@ import warp as wp
 
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
 
+from .maneuver_cfg import ADVANTAGE_GROUPS, MANEUVERS
+
 if TYPE_CHECKING:
     from isaaclab.assets import RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
@@ -26,8 +28,10 @@ def target_offset(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> tor
 
 
 def brush_hold(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
-    """Whether both jaws press on the brush, shape (N, 1)."""
-    return _command(env, command_name).brush_held().float().unsqueeze(-1)
+    """Whether the tracked brush is in the hand, shape (N, 1): both jaws press on the brush, or the brush is that of an
+    empty hand carried in its place."""
+    command = _command(env, command_name)
+    return (command.brush_held() | command.free_hand).float().unsqueeze(-1)
 
 
 def arm_pos(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
@@ -50,6 +54,19 @@ def jar_pos(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Ten
 def maneuver(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
     """One-hot of the maneuver of each environment: grasp, carry, stow, shape (N, 3)."""
     return _command(env, command_name).one_hot
+
+
+def advantage_group(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
+    """One-hot of the advantage group of each environment: grasp, carry, dip, stow, shape (N, 4).
+
+    A carry that dips the brush (its current target in the paint, or reached in the maneuver) is in ``dip``.
+    """
+    command = _command(env, command_name)
+    groups = torch.tensor([ADVANTAGE_GROUPS.index(name) for name in MANEUVERS], device=env.device)
+    ids = groups[command.maneuver_ids]
+    dip = command.plays("carry") & (command.in_paint | command.dipped)
+    ids = torch.where(dip, ADVANTAGE_GROUPS.index("dip"), ids)
+    return torch.nn.functional.one_hot(ids, len(ADVANTAGE_GROUPS)).float()
 
 
 def brush_vel(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:

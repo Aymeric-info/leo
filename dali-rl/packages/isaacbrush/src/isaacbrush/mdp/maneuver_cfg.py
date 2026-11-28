@@ -13,6 +13,10 @@ from isaaclab.utils import configclass
 MANEUVERS = ("grasp", "carry", "stow")
 """Maneuvers in the order of their one-hot encoding."""
 
+ADVANTAGE_GROUPS = ("grasp", "carry", "dip", "stow")
+"""Groups whose advantages are normalized apart, in the order of their one-hot: the maneuvers, carry split into the
+episodes that dip the brush and the others."""
+
 CARRY_TARGETS = ("sheet", "palette", "jar", "paint", "above_paint")
 """Where a carry target of a mission step is drawn: over the sheet, the palette or the jar as the carry targets are
 drawn over that region, in the paint dab, or above it as the second target of a dip."""
@@ -51,6 +55,9 @@ class BrushGeometryCfg:
 
     jar_height: float = MISSING
     """Height of the jar rim above its root [m]."""
+
+    jar_inner_radius: float = MISSING
+    """Inner radius of the jar [m]."""
 
     table_top: float = MISSING
     """Height of the table top in the environment frame [m]."""
@@ -121,7 +128,8 @@ class ManeuverCommandCfg(CommandTermCfg):
     sensors have read the restored state and the jaws have settled on the brush."""
 
     success_radius: dict[str, tuple[float, float]] = MISSING
-    """Per maneuver, distance of the top and of the tip to their target under which the maneuver may succeed [m]."""
+    """Per maneuver but stow, distance of the top and of the tip to their target under which the maneuver may succeed
+    [m]."""
 
     success_steps: int = 10
     """Consecutive control steps the success condition must hold."""
@@ -133,12 +141,15 @@ class ManeuverCommandCfg(CommandTermCfg):
     release_radius: float = 0.02
     """Stow only: tip distance to its target under which the brush is in the jar and must be released [m]."""
 
+    stow_floor_height: float = 0.01
+    """Stow only: height of the tip above the jar floor under which, within the jar, the brush is at the bottom of the
+    jar and the stow succeeds [m]."""
+
     stow_tip_height: float = 0.003
     """Stow only: height of the tip target above the jar floor [m]."""
 
     landing_speed: float = 0.4
-    """Stow only: speed at which the released brush reaches the jar floor that scales the release reward and bounds
-    success [m/s]."""
+    """Stow only: speed at which the released brush reaches the jar floor that scales the release reward [m/s]."""
 
     carry_tip_height: tuple[float, float] = (0.03, 0.3)
     """Carry only: range of the tip target height above the table [m]."""

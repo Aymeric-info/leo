@@ -100,7 +100,7 @@ class BankSettings:
     in_jar_tilt: float = math.radians(4.0)
     """Largest tilt of the brush axis partly in the jar [rad]."""
 
-    above_paint: tuple[float, float, float] = (0.01, 0.01, 0.04)
+    above_paint: tuple[float, float, float] = (0.01, 0.01, 0.06)
     """Horizontal offset of the tip from the paint dab center, lowest and highest tip height above the board [m]."""
 
     above_paint_tilt: float = math.radians(15.0)

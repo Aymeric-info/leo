@@ -1,0 +1,25 @@
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13"]
+build-backend = "uv_build"
+
+[project]
+name = "orchestrator"
+version = "0.1.0"
+description = "Orchestrator of the Leo painting arm: planner canvases to a sequence of policy A and policy B calls."
+authors = [{ name = "Aymeric" }]
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy", "pillow", "torch"]
+
+[tool.uv.build-backend]
+module-name = "orchestrator"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

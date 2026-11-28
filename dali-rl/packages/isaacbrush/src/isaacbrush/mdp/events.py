@@ -1,4 +1,5 @@
-"""Event terms of the brush tasks: random table layout with the brush dropped into its jar, added brush inertia."""
+"""Event terms of the brush tasks: random table layout with the brush dropped into its jar, added brush inertia,
+friction of one collision shape."""
 
 from __future__ import annotations
 
@@ -48,6 +49,39 @@ def add_inertia(
     inertias = asset.data.body_inertia.torch[env_ids].clone()
     inertias[..., [0, 4, 8]] += torch.tensor(diagonal, device=env.device)
     asset.set_inertias_index(inertias=inertias, body_ids=slice(None), env_ids=env_ids)
+
+
+def shape_friction(env: ManagerBasedEnv, asset) -> tuple[torch.Tensor, list[int]]:
+    """Friction coefficient of every shape of an asset, shape (N, shapes), a writable view, and the indices of its
+    collision shapes in shape order; visual-only shapes, loaded when a visualizer runs, are left out (Newton
+    backend)."""
+    import warp as wp
+    from newton import ShapeFlags
+
+    model = env.sim.physics_manager.get_model()
+    view = asset._root_view
+    friction = wp.to_torch(view.get_attribute("shape_material_mu", model)).view(env.num_envs, -1)
+    flags = wp.to_torch(view.get_attribute("shape_flags", model)).reshape(env.num_envs, -1)[0]
+    collision = [index for index, flag in enumerate(flags.tolist()) if flag & int(ShapeFlags.COLLIDE_SHAPES)]
+    return friction, collision
+
+
+def randomize_shape_friction(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    shape: int,
+    friction_range: tuple[float, float],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("object"),
+):
+    """Draw the friction coefficient of one collision shape of an asset, given by its rank among the collision
+    shapes, uniform in a range (Newton backend)."""
+    from newton import ModelFlags
+
+    friction, collision = shape_friction(env, env.scene[asset_cfg.name])
+    rows = slice(None) if env_ids is None else env_ids
+    count = env.num_envs if env_ids is None else len(env_ids)
+    friction[rows, collision[shape]] = _uniform(friction_range, count, env.device)
+    env.sim.physics_manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
 
 
 def reset_table_layout(

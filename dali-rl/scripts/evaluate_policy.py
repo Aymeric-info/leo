@@ -1,12 +1,12 @@
 """Evaluate a checkpoint of a brush task on every reset bank of its maneuvers, deterministic policy.
 
     python scripts/evaluate_policy.py --task Leo-Brush-Stow-SO101 --checkpoint <run>/model_<n>.pt --episodes 1024
-    python scripts/evaluate_policy.py --task Leo-Brush-Mission-SO101 --solo outputs/solo
+    python scripts/evaluate_policy.py --task Leo-Brush-Mission-SO101 --solo outputs/politic_a/solo
     python scripts/evaluate_policy.py --task Leo-Brush-Mission-SO101
 
 Prints one line per bank, and per mission step for a mission task, and writes the results next to the checkpoint as
 ``eval_<checkpoint name>.json``, or ``eval_mission_<checkpoint name>.json`` for a mission task. Without
-``--checkpoint`` nor ``--solo``, the checkpoint is the single ``model_*.pt`` of ``outputs/multi/``. With ``--solo``, each
+``--checkpoint`` nor ``--solo``, the checkpoint is the single ``model_*.pt`` of ``outputs/politic_a/multi/``. With ``--solo``, each
 maneuver is played by the expert checkpoint of ``<solo>/<maneuver>/``, the network switched whenever the maneuver
 changes, and the results go to ``<solo>/eval_solo.json``, or ``<solo>/eval_mission_solo.json``.
 """
@@ -24,7 +24,7 @@ parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("--task", required=True, help="Brush task of the checkpoint.")
 policy_source = parser.add_mutually_exclusive_group()
 policy_source.add_argument(
-    "--checkpoint", help="Path of the model_<iteration>.pt to evaluate, the one of outputs/multi/ by default."
+    "--checkpoint", help="Path of the model_<iteration>.pt to evaluate, the one of outputs/politic_a/multi/ by default."
 )
 policy_source.add_argument("--solo", help="Folder of one <maneuver>/model_<iteration>.pt expert per maneuver.")
 parser.add_argument("--num_envs", type=int, default=512, help="Environments, one episode each per round.")
@@ -32,7 +32,7 @@ parser.add_argument("--episodes", type=int, default=1024, help="Episodes per ban
 parser.add_argument("--banks", nargs="*", default=None, help="Banks to play (<maneuver>/<bank>), all by default.")
 parser.add_argument("--pass_rate", type=float, default=None, help="Success rate each bank must exceed.")
 parser.add_argument(
-    "--success_scale", type=float, default=1.0, help="Factor on the distances and landing speed bounding success."
+    "--success_scale", type=float, default=1.0, help="Factor on the distances bounding success."
 )
 parser.add_argument("--seed", type=int, default=None, help="Seed of the environment, the agent's by default.")
 add_launcher_args(parser)
@@ -46,7 +46,7 @@ from isaaclab_tasks.utils import resolve_task_config
 from isaacbrush.evaluation import MISSION_PASS_RATE, PASS_RATE, MissionResult, evaluate, report, switch_policies
 
 
-MULTI = Path(__file__).resolve().parents[1] / "outputs" / "multi"
+MULTI = Path(__file__).resolve().parents[1] / "outputs" / "politic_a" / "multi"
 """Folder of the checkpoint of the unified policy."""
 
 
@@ -76,7 +76,7 @@ success.success_radius = {
 }
 success.grasp_tolerance *= args.success_scale
 success.free_hand_tip_radius *= args.success_scale
-success.landing_speed *= args.success_scale
+success.stow_floor_height *= args.success_scale
 agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, check_rsl_rl_version())
 mission = env_cfg.commands.maneuver.mission is not None
 pass_rate = args.pass_rate if args.pass_rate is not None else MISSION_PASS_RATE if mission else PASS_RATE
@@ -108,6 +108,7 @@ for result in results:
         f"{result.bank:>28}  success {result.success_rate:6.1%} [{result.success_low:6.1%}, {result.success_high:6.1%}]"
         f"  final {result.final_success_rate:6.1%}  hold {result.hold_rate:6.1%}  distance {result.distance:6.3f} m"
         f"  abnormal {result.abnormal_rate:6.1%}  dropped {result.dropped_rate:6.1%}"
+        f"  return {result.episode_return:6.2f} / {result.max_return:6.2f}"
         f"  {'PASS' if result.passed else 'FAIL'}  ({result.episodes} episodes)"
     )
     if isinstance(result, MissionResult):

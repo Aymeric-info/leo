@@ -34,7 +34,7 @@ from ...mdp import events, observations, rewards, terminations
 from ...mdp.actions_cfg import IncrementalJointPositionActionCfg
 from ...mdp.maneuver_cfg import MANEUVERS, BrushGeometryCfg, ManeuverCommandCfg, MissionStepCfg
 
-RESET_BANK_DIR = Path(__file__).resolve().parents[6] / "outputs" / "reset_banks"
+RESET_BANK_DIR = Path(__file__).resolve().parents[6] / "outputs" / "politic_a" / "reset_banks"
 """Directory holding one folder of reset banks per maneuver."""
 
 MANEUVER_BANKS = {
@@ -44,8 +44,8 @@ MANEUVER_BANKS = {
 }
 """Reset banks of each maneuver, from the nearest to the farthest from the goal."""
 
-SUCCESS_RADIUS = {"grasp": (0.015, 0.015), "carry": (0.015, 0.015), "stow": (0.08, 0.02)}
-"""Distance of the brush top and of its tip to their target under which each maneuver may succeed [m]."""
+SUCCESS_RADIUS = {"grasp": (0.015, 0.015), "carry": (0.015, 0.015)}
+"""Distance of the brush top and of its tip to their target under which grasp and carry may succeed [m]."""
 
 ##
 # Geometry
@@ -58,6 +58,7 @@ GEOMETRY = BrushGeometryCfg(
     grasp_from_top=0.03,
     jar_floor=scene.JAR_WALL[2],
     jar_height=scene.JAR_WALL[1],
+    jar_inner_radius=scene.JAR_INNER_RADIUS,
     table_top=scene.TABLE_TOP_Z,
     paint_pos=(*scene.PAINT_POS, scene.PALETTE_SIZE[2]),
     paint_radius=scene.PAINT_SIZE[0],
@@ -138,8 +139,15 @@ BANK_SETTINGS = BankSettings(
 # Curriculum
 ##
 
-CURRICULUM = {"threshold": 0.7, "step": 0.05, "window": 512, "initial_level": 0.0, "initial_share": 0.8}
-"""Share of the first bank at the start, and success rate over ``window`` finished episodes raising the level by ``step``."""
+CURRICULUM = {
+    "threshold": {"grasp": 0.7, "carry": 0.5, "stow": 0.7},
+    "step": 0.05,
+    "window": 512,
+    "initial_level": 0.0,
+    "initial_share": 0.8,
+}
+"""Share of the first bank at the start, and success rate of each maneuver over ``window`` finished episodes raising
+its level by ``step``."""
 
 ##
 # Rewards
@@ -157,14 +165,20 @@ TARGET_STD = 0.1
 REACH_STD = 0.04
 """Distance scale of the grasp reward [m]."""
 
+PAINT_PRECISION_WEIGHT = 2.0
+"""Weight of the tip precision reward on a target in the paint."""
+
+PAINT_PRECISION_STD = 0.01
+"""Distance scale of the tip precision reward on a target in the paint [m]."""
+
 
 
 ##
 # Maneuver sampling
 ##
 
-EXPERT_RETURNS = {"grasp": 20.12, "carry": 20.61, "stow": 19.08}
-"""Best mean episode return of the expert of each maneuver."""
+EXPERT_RETURNS = {"grasp": 20.12, "carry": 26.61, "stow": 20.07}
+"""Mean return of the successful episodes of each maneuver, its banks in equal shares."""
 
 DRATS = {
     "temperature": 0.2,
@@ -233,7 +247,7 @@ class ManeuverActionsCfg:
 
 @configclass
 class ManeuverObservationsCfg:
-    """Actor observations (28) and asymmetric critic observations (38)."""
+    """Actor observations (28), asymmetric critic observations (38), and the advantage group (4)."""
 
     @configclass
     class PolicyCfg(ObsGroup):
@@ -263,8 +277,19 @@ class ManeuverObservationsCfg:
         brush_mass = ObsTerm(func=observations.body_mass)
         brush_friction = ObsTerm(func=observations.body_friction)
 
+    @configclass
+    class BalanceCfg(ObsGroup):
+        """Advantage group of each environment, read by the learning algorithm, fed to no network."""
+
+        advantage_group = ObsTerm(func=observations.advantage_group)
+
+        def __post_init__(self):
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
     policy: PolicyCfg = PolicyCfg()
     critic: CriticCfg = CriticCfg()
+    balance: BalanceCfg = BalanceCfg()
 
 
 @configclass
@@ -273,6 +298,9 @@ class ManeuverRewardsCfg:
 
     target_dist = RewTerm(func=rewards.target_dist, weight=TARGET_WEIGHT, params={"std": TARGET_STD})
     reach = RewTerm(func=rewards.reach, weight=REACH_WEIGHT, params={"std": REACH_STD})
+    paint_precision = RewTerm(
+        func=rewards.paint_precision, weight=PAINT_PRECISION_WEIGHT, params={"std": PAINT_PRECISION_STD}
+    )
     action_rate = RewTerm(func=envs_mdp.action_rate_l2, weight=-1e-2)
     joint_vel = RewTerm(
         func=envs_mdp.joint_vel_l2,
@@ -379,7 +407,7 @@ class BrushManeuverEnvCfg(ManagerBasedRLEnvCfg):
 
         self.commands.maneuver.maneuvers = list(self.maneuvers)
         self.events.reset_from_banks.params["maneuvers"] = {name: list(banks) for name, banks in self.maneuvers.items()}
-        self.events.reset_from_banks.params["curriculum"] = dict(CURRICULUM)
+        self.events.reset_from_banks.params["curriculum"] = {**CURRICULUM, "threshold": dict(CURRICULUM["threshold"])}
         self.events.reset_from_banks.params["drats"] = dict(self.drats) if self.drats else None
 
     def play_mode(self):

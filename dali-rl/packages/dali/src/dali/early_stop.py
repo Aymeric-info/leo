@@ -9,11 +9,13 @@ takes the mean of every such rate over the iteration's steps; training stops whe
 the threshold for ``patience`` consecutive iterations. The runner saves the last model as at the normal end of
 training.
 
-The runner is used by ``scripts/train.py``, which runs the Isaac Lab RSL-RL training entry point with it.
+The runner is used by ``scripts/train.py`` and ``scripts/play.py``, which run the Isaac Lab RSL-RL entry points with
+:func:`create_runner`; that function also builds the runners other configurations name by string.
 """
 
 from __future__ import annotations
 
+import importlib
 import os
 import statistics
 from collections.abc import Sequence
@@ -121,7 +123,12 @@ class EarlyStopRunner(OnPolicyRunner):
 def create_runner(
     env: VecEnv, agent_cfg: RslRlBaseRunnerCfg, log_dir: str | None = None
 ) -> OnPolicyRunner:
-    """The dali runner for on-policy configurations, Isaac Lab's runner otherwise."""
+    """The dali runner for on-policy configurations, the runner named ``<module>:<Class>`` by the configuration,
+    Isaac Lab's runner otherwise."""
     if agent_cfg.class_name == "OnPolicyRunner":
         return EarlyStopRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+    if ":" in agent_cfg.class_name:
+        module, name = agent_cfg.class_name.split(":")
+        runner_class = getattr(importlib.import_module(module), name)
+        return runner_class(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     return create_rsl_rl_runner(env, agent_cfg, log_dir=log_dir)

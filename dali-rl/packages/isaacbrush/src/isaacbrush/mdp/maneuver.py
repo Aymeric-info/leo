@@ -19,7 +19,8 @@ from.
 
 It also tracks the success metric: both points within their radius of the target (the tip in the paint, for a
 target in the paint), the held flag as asked and a held brush near its standard grasp, for a number of consecutive
-control steps, on the last target of the episode. Success is sticky over the episode and never ends it.
+control steps, on the last target of the episode; stow only asks for the tip at the bottom of the jar, the brush held
+or let go. Success is sticky over the episode and never ends it.
 
 A task with a mission plays several maneuvers in a row within one episode, without reset: once the last target of a
 step is reached, the next step starts from the state the previous one left, with its own maneuver and targets. The
@@ -36,62 +37,25 @@ import torch
 
 from isaaclab.managers import CommandTerm
 from isaaclab.markers import VisualizationMarkers
-from isaaclab.utils.math import combine_frame_transforms, quat_apply, quat_from_angle_axis, sample_uniform
+from isaaclab.utils.math import sample_uniform
 
 from .. import kinematics
+from .brush import (  # noqa: F401
+    BrushReader,
+    brush_points,
+    hand_vector,
+    pads_position,
+    standard_grasp_brush_pose,
+    standard_grasp_points,
+)
 from .maneuver_cfg import CARRY_TARGETS, MANEUVERS
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
 
-    from .maneuver_cfg import BrushGeometryCfg, ManeuverCommandCfg, MissionStepCfg
+    from .maneuver_cfg import ManeuverCommandCfg, MissionStepCfg
     from .reset_banks import MultiResetManager
-
-def brush_points(pos: torch.Tensor, quat: torch.Tensor, length: float) -> torch.Tensor:
-    """Top and tip of a brush whose axis is its frame's z axis, top toward +z, shape (N, 2, 3)."""
-    half = quat_apply(quat, torch.tensor((0.0, 0.0, length / 2), device=pos.device).expand(pos.shape[0], 3))
-    return torch.stack((pos + half, pos - half), dim=1)
-
-
-def hand_vector(hand_quat: torch.Tensor, vector: tuple[float, float, float]) -> torch.Tensor:
-    """A vector fixed in the hand body frame, expressed in the frame of the hand orientation, shape (N, 3)."""
-    return quat_apply(hand_quat, torch.tensor(vector, device=hand_quat.device).expand(hand_quat.shape[0], 3))
-
-
-def pads_position(hand_pos: torch.Tensor, hand_quat: torch.Tensor, geometry: BrushGeometryCfg) -> torch.Tensor:
-    """Center between the jaw pads of a hand, shape (N, 3)."""
-    return hand_pos + hand_vector(hand_quat, geometry.grasp_point)
-
-
-def standard_grasp_points(hand_pos: torch.Tensor, hand_quat: torch.Tensor, geometry: BrushGeometryCfg) -> torch.Tensor:
-    """Top and tip of a brush held in the standard grasp of a hand, shape (N, 2, 3).
-
-    The brush axis is the grasp axis of the hand, the pads clamp it ``grasp_from_top`` below the top, and the tip
-    sticks out on the other side.
-    """
-    axis = hand_vector(hand_quat, geometry.grasp_axis)
-    pads = pads_position(hand_pos, hand_quat, geometry)
-    top = pads + geometry.grasp_from_top * axis
-    tip = pads - (geometry.brush_length - geometry.grasp_from_top) * axis
-    return torch.stack((top, tip), dim=1)
-
-
-def standard_grasp_brush_pose(
-    hand_pos: torch.Tensor, hand_quat: torch.Tensor, geometry: BrushGeometryCfg
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Brush frame pose in the standard grasp of a hand: center between top and tip, brush +z toward the top."""
-    top, tip = standard_grasp_points(hand_pos, hand_quat, geometry).unbind(dim=1)
-    # rotation taking the brush +z onto the grasp axis, in the hand body frame
-    z_axis = torch.tensor((0.0, 0.0, 1.0), device=hand_pos.device)
-    grasp_axis = torch.tensor(geometry.grasp_axis, device=hand_pos.device)
-    rotation_axis = torch.cross(z_axis, grasp_axis, dim=0)
-    if rotation_axis.norm() < 1e-6:
-        rotation_axis = torch.tensor((1.0, 0.0, 0.0), device=hand_pos.device)
-    angle = torch.atan2(torch.cross(z_axis, grasp_axis, dim=0).norm(), z_axis @ grasp_axis)
-    local = quat_from_angle_axis(angle[None], rotation_axis[None] / rotation_axis.norm()).expand(hand_pos.shape[0], 4)
-    _, quat = combine_frame_transforms(hand_pos, hand_quat, torch.zeros_like(hand_pos), local)
-    return (top + tip) / 2, quat
 
 
 def grasp_reachable(
@@ -297,7 +261,7 @@ def check_mission(steps: Sequence[MissionStepCfg], maneuvers: Sequence[str]):
             raise ValueError(f"Mission step '{step.name}' plays '{step.maneuver}', which takes no targets.")
 
 
-class ManeuverCommand(CommandTerm):
+class ManeuverCommand(BrushReader, CommandTerm):
     """Targets of the brush top and tip in the base frame, with the held flag and the success metric.
 
     The maneuver of each environment is read at each reset from the bank it was restored from, then, with a mission,
@@ -333,7 +297,8 @@ class ManeuverCommand(CommandTerm):
         # success radius of the top and the tip of each maneuver
         self.radii = torch.zeros(len(MANEUVERS), 2, device=self.device)
         for name in cfg.maneuvers:
-            self.radii[MANEUVERS.index(name)] = torch.tensor(cfg.success_radius[name], device=self.device)
+            if name in cfg.success_radius:
+                self.radii[MANEUVERS.index(name)] = torch.tensor(cfg.success_radius[name], device=self.device)
         # consecutive control steps meeting the success condition, and the sticky success flag
         self.success_counter = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self.succeeded = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
@@ -345,6 +310,8 @@ class ManeuverCommand(CommandTerm):
         self.held_start = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         # current target in the paint, reached by a tip in the paint
         self.in_paint = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        # a target in the paint reached earlier in the maneuver
+        self.dipped = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         # targets still to draw in the episode
         self.targets_left = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         # brush to hold (1) or not (0), and release asked for, as of the last command update
@@ -398,52 +365,6 @@ class ManeuverCommand(CommandTerm):
     def plays(self, maneuver: str) -> torch.Tensor:
         """Whether each environment plays ``maneuver``, shape (N,)."""
         return self.maneuver_ids == MANEUVERS.index(maneuver)
-
-    def to_base(self, pos_w: torch.Tensor) -> torch.Tensor:
-        """World positions of shape (N, ..., 3) expressed in the base frame."""
-        root_pos = self.robot.data.root_pos_w.torch.reshape(self.num_envs, *([1] * (pos_w.ndim - 2)), 3)
-        return pos_w - root_pos
-
-    def from_base(self, pos_b: torch.Tensor) -> torch.Tensor:
-        """Base frame positions of shape (N, ..., 3) expressed in the world frame."""
-        root_pos = self.robot.data.root_pos_w.torch.reshape(self.num_envs, *([1] * (pos_b.ndim - 2)), 3)
-        return pos_b + root_pos
-
-    def hand_pose_w(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Hand body frame position and orientation in the world frame."""
-        return (
-            self.robot.data.body_link_pos_w.torch[:, self.hand_id],
-            self.robot.data.body_link_quat_w.torch[:, self.hand_id],
-        )
-
-    def pads_pos_w(self) -> torch.Tensor:
-        """Center between the jaw pads in the world frame, shape (N, 3)."""
-        return pads_position(*self.hand_pose_w(), self.cfg.geometry)
-
-    def pads_lin_vel_w(self) -> torch.Tensor:
-        """Linear velocity of the center between the finger pads in the world frame, shape (N, 3)."""
-        hand_pos, _ = self.hand_pose_w()
-        lin_vel = self.robot.data.body_link_lin_vel_w.torch[:, self.hand_id]
-        ang_vel = self.robot.data.body_link_ang_vel_w.torch[:, self.hand_id]
-        return lin_vel + torch.cross(ang_vel, self.pads_pos_w() - hand_pos, dim=-1)
-
-    def brush_points_w(self) -> torch.Tensor:
-        """Current top and tip of the brush in the world frame, shape (N, 2, 3)."""
-        return brush_points(
-            self.brush.data.root_link_pos_w.torch, self.brush.data.root_link_quat_w.torch, self.cfg.geometry.brush_length
-        )
-
-    def brush_points_b(self) -> torch.Tensor:
-        """Current top and tip of the brush in the base frame, shape (N, 2, 3)."""
-        return self.to_base(self.brush_points_w())
-
-    def grasp_points_b(self) -> torch.Tensor:
-        """Top and tip in the standard grasp of the current hand, in the base frame, shape (N, 2, 3)."""
-        return self.to_base(standard_grasp_points(*self.hand_pose_w(), self.cfg.geometry))
-
-    def grasp_gap(self) -> torch.Tensor:
-        """Mean distance of the brush top and tip to their standard-grasp position, shape (N,) [m]."""
-        return torch.linalg.norm(self.grasp_points_b() - self.brush_points_b(), dim=-1).mean(dim=1)
 
     def paint_pos_w(self) -> torch.Tensor:
         """Center of the paint dab on the palette board in the world frame, shape (N, 3)."""
@@ -542,6 +463,14 @@ class ManeuverCommand(CommandTerm):
     Implementation specific functions.
     """
 
+    def tip_at_jar_bottom(self) -> torch.Tensor:
+        """Whether the brush tip is at the bottom of the jar: within the jar, at most ``stow_floor_height`` above its
+        floor, shape (N,)."""
+        tip = self.brush_points_w()[:, 1]
+        floor = self.jar_points_w()[:, 1]
+        inside = torch.linalg.norm(tip[:, :2] - floor[:, :2], dim=-1) < self.cfg.geometry.jar_inner_radius
+        return inside & (tip[:, 2] - floor[:, 2] <= self.cfg.stow_floor_height)
+
     def _hold_state(self) -> tuple[torch.Tensor, torch.Tensor]:
         """Brush to hold (1) or not (0), and release asked for, from the current state, each of shape (N,)."""
         stow = self.plays("stow")
@@ -583,9 +512,10 @@ class ManeuverCommand(CommandTerm):
         in_grasp = ~hold | (self.grasp_gap() <= self.cfg.grasp_tolerance)
         success_now = at_target.all(dim=1) & (held == hold) & in_grasp
         if "stow" in self.cfg.maneuvers:
-            # stow also asks for a soft release
-            soft = ~self.plays("stow") | (self.landing_speed <= self.cfg.landing_speed)
-            success_now &= soft
+            # stow succeeds with the tip at the bottom of the jar, held or let go
+            stow = self.plays("stow")
+            success_now = torch.where(stow, self.tip_at_jar_bottom(), success_now)
+            soft = ~stow | (self.landing_speed <= self.cfg.landing_speed)
             self.metrics["soft_release"][:] = soft.float()
         self.success_counter = torch.where(success_now, self.success_counter + 1, torch.zeros_like(self.success_counter))
         self.succeeded |= self.settled()
@@ -617,19 +547,39 @@ class ManeuverCommand(CommandTerm):
         self.maneuver_ids[env_ids] = self._step_maneuvers[steps]
         self._begin(env_ids)
 
-    def _begin(self, env_ids: torch.Tensor):
-        """Start the maneuver each environment plays: its one-hot, its targets, the hold and release commands."""
+    def set_maneuver(self, env_ids: torch.Tensor, maneuver: str, targets_b: torch.Tensor | None = None):
+        """Start ``maneuver`` in some environments from the current state, the brush in the hand or in its jar.
+
+        Args:
+            env_ids: Environments, shape (M,).
+            maneuver: One of the maneuvers of the task.
+            targets_b: Top then tip target in the base frame, shape (M, 2, 3) [m]; drawn as at a reset when
+                ``None``, unused by grasp.
+        """
+        if maneuver not in self.cfg.maneuvers:
+            raise ValueError(f"Maneuver '{maneuver}' not among {self.cfg.maneuvers}.")
+        self.maneuver_ids[env_ids] = MANEUVERS.index(maneuver)
+        self.free_hand[env_ids] = False
+        self._begin(env_ids, targets_b)
+
+    def _begin(self, env_ids: torch.Tensor, targets_b: torch.Tensor | None = None):
+        """Start the maneuver each environment plays: its one-hot, its targets (given, or drawn when ``targets_b`` is
+        ``None``), the hold and release commands."""
         self.success_counter[env_ids] = 0
         self.one_hot[env_ids] = torch.nn.functional.one_hot(self.maneuver_ids[env_ids], len(MANEUVERS)).float()
         self.targets_left[env_ids] = 0
         self.in_paint[env_ids] = False
-        carry = env_ids[self.plays("carry")[env_ids]]
-        if len(carry) > 0:
-            self.targets_left[carry] = self._target_counts(carry) - 1
-            self._resample_carry(carry)
-        stow = env_ids[self.plays("stow")[env_ids]]
-        if len(stow) > 0:
-            self._resample_stow(stow)
+        self.dipped[env_ids] = False
+        if targets_b is not None:
+            self.targets_b[env_ids] = targets_b
+        else:
+            carry = env_ids[self.plays("carry")[env_ids]]
+            if len(carry) > 0:
+                self.targets_left[carry] = self._target_counts(carry) - 1
+                self._resample_carry(carry)
+            stow = env_ids[self.plays("stow")[env_ids]]
+            if len(stow) > 0:
+                self._resample_stow(stow)
         self._update_state(env_ids)
 
     def _target_counts(self, env_ids: torch.Tensor) -> torch.Tensor:
@@ -720,6 +670,7 @@ class ManeuverCommand(CommandTerm):
         next_target = (reached & (self.targets_left > 0)).nonzero().flatten()
         next_step = (reached & (self.targets_left == 0) & (self.steps_left() > 0)).nonzero().flatten()
         if len(next_target) > 0:
+            self.dipped[next_target] |= self.in_paint[next_target]
             self.success_counter[next_target] = 0
             self.targets_left[next_target] -= 1
             self._resample_carry(next_target)

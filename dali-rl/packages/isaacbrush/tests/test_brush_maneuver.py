@@ -218,3 +218,10 @@ def test_tilt_helpers_stay_within_bounds():
     assert up[:, 2].min() >= math.cos(math.radians(30.0)) - 1e-5
     quat = quat_from_angle_axis(torch.full((1,), math.pi), torch.tensor([[1.0, 0.0, 0.0]]))
     assert torch.allclose(quat, torch.tensor([[1.0, 0.0, 0.0, 0.0]]), atol=1e-6)
+
+
+def test_dip_bank_starts_as_high_as_a_mission_dip_does():
+    # a mission dip starts where the target above the paint left the tip
+    _, low, high = maneuver.BANK_SETTINGS.above_paint
+    lift = maneuver.ManeuverCommandsCfg().maneuver.dip_lift
+    assert low <= lift[0] and high >= lift[1]
