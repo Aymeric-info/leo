@@ -718,7 +718,7 @@ sans remise à zéro, fenêtre et cible changeant à chaque appel, la charge rem
 
 ## 11. Plan par étapes
 
-Chaque étape a un critère de passage. Les runs d'essai vont dans `outputs/politic_b/<date>_exp_<nom>`.
+Chaque étape a un critère de passage. Les runs d'essai vont dans `outputs/politic_b/exp/<MM-JJ-AAAA-hh-mm>-<nom>`.
 
 | Étape | Contenu | Critère de passage |
 |---|---|---|

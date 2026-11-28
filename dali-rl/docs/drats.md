@@ -37,7 +37,7 @@ dans le texte.
 | J_ref : r_max · H_max, puis le meilleur retour observé dès que le succès dépasse 0,5 | le meilleur retour moyen de l'expert de la manœuvre (`EXPERT_RETURNS`), relevé par le meilleur retour moyen d'une fenêtre s'il le dépasse ; ne redescend pas |
 | J_rand : utilisé, jamais défini | retour moyen de la première fenêtre de la manœuvre (la politique initiale) |
 | tâche absente du lot : estimée à 0, donc écart maximal (biais signalé par le papier) | la manœuvre garde son estimation précédente |
-| normalisation des avantages par tâche | `TaskBalancedPPO` d'Isaac Lab (`isaaclab_tasks.contrib.multitask_manipulation`), qui lit la manœuvre dans le one-hot de l'acteur |
+| normalisation des avantages par tâche | `TaskBalancedPPO` d'Isaac Lab (`isaaclab_tasks.contrib.multitask_manipulation`), par groupe d'avantages lu dans le groupe d'observations `balance` : les trois manœuvres, *porter* coupé en trempage et reste (v2.2) |
 
 Le code : `isaacbrush/mdp/drats.py` (`DratsSampler`, sans simulateur, testé par `tests/test_drats.py`),
 `isaacbrush/mdp/reset_banks.py` (tirage manœuvre puis banque, crédit des retours), `dali/rsl_rl_ppo_cfg.py`
@@ -72,7 +72,7 @@ plafonne près du but sans réussir paraît presque résolue.
 | `step` (α) | 0,1 = η/2 | rapport des expériences principales du papier ; avec α = η/2, q ← √(q · softmax(η g)) |
 | `floor` (ε) | 1/12 = 1/(4k) | valeur du papier hors Gridworld |
 | `window` | 1 024 épisodes | « plusieurs centaines » par mise à jour dans le papier ; deux fenêtres de curriculum |
-| `references` | *saisir* 20,12 · *porter* 20,61 · *ranger* 19,08 | `best_return` du `model_best.pt` de chaque expert v2d (voir *Experts retenus*) |
+| `references` | *saisir* 20,12 · *porter* 26,61 · *ranger* 20,07 | *saisir* : `best_return` de son expert v2d ; *porter* et *ranger* (v2.1, 17/11/2026) : retour moyen des épisodes réussis de la politique unifiée v2.1 (`model_600`), banques à parts égales (`11-17-2026-20-34-unified-references`) |
 
 Le reste est inchangé : PPO et réseau des experts (32 pas, 5 époques, 4 mini-lots, lr 1e-4 adaptatif), curriculum
 (`CURRICULUM`), arrêt anticipé à 0,95 sur **toutes** les banques de toutes les manœuvres. 4 096 environnements : la
@@ -210,7 +210,7 @@ arrêté à l'itération 673, avant l'arrêt anticipé, et ne passe pas : la mai
 (16–17 mm pour 15 mm, pointe à 5 mm, `2026-11-14_exp_videos/carry_free_hand/`), jugé acceptable ; `held_in_jar` (5,9 %
 lâchés) et `held_above_paint` (*tremper*) montaient encore, curriculum au niveau 0,45.
 La run a été reprise de `model_200` après un plantage du GPU (cinq simulations à la fois) : son curriculum est reparti
-de 0. Les experts utilisés par l'évaluation en mode solo sont ceux de `outputs/solo/` (*saisir* : graine 7).
+de 0. Les experts utilisés par l'évaluation en mode solo sont ceux de `outputs/politic_a/solo/` (*saisir* : graine 7).
 
 ## Run unifiée (14/11/2026)
 
@@ -238,7 +238,7 @@ relâche n'est demandée qu'à 2 cm (`release_radius`), elle ne vient donc jamai
 dépasse pourtant celui de l'expert (20,06 contre 19,08 à l'itération 499) : l'écart de DRATS ne voit pas l'échec.
 
 Retours à l'itération 499 : *saisir* 20,52, *porter* 20,60, *ranger* 20,06. `model_best.pt` (itération 495, retour
-moyen 20,59) est copié dans `outputs/multi/`, que `evaluate_policy.py` lit par défaut.
+moyen 20,59) est copié dans `outputs/politic_a/multi/`, que `evaluate_policy.py` lit par défaut.
 
 ## Limites connues
 

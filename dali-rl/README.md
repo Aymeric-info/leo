@@ -14,17 +14,18 @@ SO-101 est décrit dans `docs/so101.md`.
 | `Leo-Brush-SO101` | Politique A : une politique pour saisir le pinceau dans son bocal, le porter (ou porter la main vide) à un point B, le tremper dans la peinture (une banque de *porter*), le ranger en douceur ; action en position articulaire (5 articulations) et pince binaire à 10 Hz, départs tirés de banques d'états, manœuvre de chaque épisode tirée par DRATS. | `docs/drats.md`, `docs/so101.md` |
 | `Leo-Brush-Grasp-SO101`, `Leo-Brush-Carry-SO101`, `Leo-Brush-Stow-SO101` | La même tâche réduite à une manœuvre : un expert. | `docs/so101.md`, `docs/policy_a_v0.md` |
 | `Leo-Brush-Mission-SO101` | Mission de test, pour évaluer la politique de `Leo-Brush-SO101` : les manœuvres enchaînées dans un même épisode, sans reset (saisir, porter au-dessus de la peinture, tremper, porter un peu au-dessus de la feuille, porter au-dessus du bocal, ranger), chaque étape lancée par le succès de la précédente. | `docs/missions.md` |
+| `Leo-Paint-SO101` | Politique B : peindre une cible de couverture (1 à 3 traits : segments, arcs, courbes de Bézier, cercles) dans une fenêtre de 96 mm de la feuille, pinceau en main ; même action que A, toile simulée, départs tirés d'une bibliothèque de peintures faites par un peintre scripté ; agent à modèle du monde et gradient analytique (`dali.imagination_runner`). | `docs/objectives/politique_b.md`, `docs/paint_v0.md`, `docs/paint_v1.md` |
 
 ## Commandes (PowerShell, depuis la racine du projet)
 ```powershell
 $py = "C:\il_test\env_isaaclab\Scripts\python.exe"; $il = "C:\il_test\env_isaaclab\Scripts\isaaclab.exe"
 
 # installation (une fois, dans le venv d'Isaac Lab)
-& $py -m pip install --no-deps -e isaaclab -e dali-rl\packages\isaacbrush -e dali-rl\packages\dali
-& $py -m pip install mlflow    # suivi des runs (notebooks/launch.ipynb)
+& $py -m pip install --no-deps -e isaaclab -e dali-rl\packages\isaacbrush -e dali-rl\packages\dali -e dali-rl\packages\orchestrator
 
 # tests : ceux de chaque package, puis les tests transverses
-cd dali-rl\packages\isaacbrush; & $py -m pytest; cd ..\..; & $py -m pytest tests; cd ..
+cd isaaclab; & $py -m pytest; cd ..
+cd dali-rl\packages\isaacbrush; & $py -m pytest; cd ..\dali; & $py -m pytest; cd ..\orchestrator; & $py -m pytest; cd ..\..; & $py -m pytest tests; cd ..
 
 # banques de départ d'une tâche de la politique A (une fois, avant l'entraînement), puis relecture à l'œil
 & $py dali-rl\scripts\record_reset_banks.py --task Leo-Brush-SO101 --num_envs 512 --num_states 4000
@@ -45,6 +46,14 @@ cd dali-rl\outputs\<date>_<nom>
 # relecture d'un checkpoint avec visualisation
 & $il play --rl_library rsl_rl --task Leo-Brush-SO101 --num_envs 16 --checkpoint <chemin>\model_<n>.pt --viz kit
 
-# lancer et suivre une run depuis le notebook : notebooks/launch.ipynb (noyau = le venv d'Isaac Lab)
-# l'UI MLflow est sur http://127.0.0.1:5000, le magasin dans outputs/mlflow/
+# politique B : bibliothèque de peintures (une fois, écrit outputs/politic_b/paint_library/default.pt),
+# entraînement depuis un dossier outputs/politic_b/exp/<MM-JJ-AAAA-hh-mm>-<nom>, relecture (play.py : isaaclab play ignore ce runner)
+& $py dali-rl\scripts\record_paint_library.py --num_envs 256 --num_paintings 4000 --name default
+& $py ..\..\..\scripts\train.py --task Leo-Paint-SO101 --num_envs 1024 --max_iterations 20000 --run_name <nom>
+& $py dali-rl\scripts\play.py --task Leo-Paint-SO101 --num_envs 16 --checkpoint <chemin>\model_<n>.pt --viz kit
+# vidéos RTX d'un checkpoint (vue large, gros plan, cible et toile ; écrit <dossier du checkpoint>\videos\)
+& $py dali-rl\scripts\record_paint_video.py --task Leo-Paint-Straight-SO101 --checkpoint <chemin>\model_<n>.pt --episodes 3
+
+# lancer et suivre une run depuis le notebook : notebooks/launch.ipynb (noyau = le venv d'Isaac Lab) ;
+# la run va dans outputs/politic_<a|b>/exp/<MM-JJ-AAAA-hh-mm>-<nom>, son journal lisible dans metrics.log
 ```

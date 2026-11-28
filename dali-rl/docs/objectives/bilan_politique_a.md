@@ -28,6 +28,200 @@ Ce bilan décrit l'état d'avant la v1.4. Depuis :
 Prochaine action : ré-enregistrer les banques de *saisir* et *ranger* (encore celles du 03/11), puis la première run de
 `Leo-Brush-SO101` (`drats.md`, *Avant la première vraie run*).
 
+## 0 bis. Évaluation du 17/11/2026 : succès et retour
+
+`outputs/politic_a/exp/11-17-2026-15-47-eval-returns` : copies des checkpoints de `solo/` et `multi/`, évaluation
+déterministe, 512 épisodes par banque (256 par banque pour la mission). Retour max : 24 (*saisir*, *porter*), 25
+(*ranger*), 145 (mission, 96 s).
+
+| Banque | Expert : succès · retour | Unifiée : succès · retour |
+|---|---|---|
+| `grasp/jar_hand_near_grasp` | 98,2 % · 21,38 | 99,4 % · 21,74 |
+| `grasp/jar_hand_anywhere` | 97,3 % · 19,69 | 97,1 % · 19,97 |
+| `carry/held_near_target` | 94,7 % · 21,26 | 99,0 % · 21,36 |
+| `carry/jar_hand_anywhere` (main vide) | 22,9 % · 21,26 | 11,7 % · 21,16 |
+| `carry/held_anywhere` | 92,4 % · 20,16 | 99,6 % · 20,22 |
+| `carry/held_in_jar` | 75,8 % · 18,04 (6,6 % lâchés) | 91,6 % · 18,92 (4,1 % lâchés) |
+| `carry/held_above_paint` (tremper) | 55,7 % · 20,88 | 48,6 % · 21,01 |
+| `stow/held_partly_in_jar` | 99,8 % · 20,47 | 0 % · 20,38 |
+| `stow/held_above_jar` | 99,8 % · 20,00 | 0 % · 19,92 |
+| Mission, `jar_hand_near_grasp` | 39,8 % · 89,5 (42 % lâchés) | 1,6 % · 79,3 (67 % lâchés) |
+| Mission, `jar_hand_anywhere` | 33,6 % · 82,3 (55 % lâchés) | 0,4 % · 77,4 (68 % lâchés) |
+
+Étapes de la mission (part terminée, experts / unifiée) : `grasp` 98 / 100 %, `to_paint` 89–92 / 92–93 % (en 14–17 s /
+8 s), `dip` 36–43 / 43–44 %, `to_sheet` et `to_jar` sans perte, `stow` sans perte / ≈ 0 %.
+
+**Le retour ne sépare pas le succès de l'échec.** *Ranger* réussi (expert) et *ranger* bloqué pinceau tenu (unifiée) ont
+le même retour à 0,1 près : lâcher coûte environ 2 sur `target_dist` (le pinceau tombé s'incline, 2,7 cm d'écart
+final), que `reach` (+1,3) et `release` (+1) compensent tout juste. *Tremper* rapporte 21 sur 24 avec un succès sur
+deux, la main vide 21 avec 12 à 23 % (`reach` y paie 0,5 par pas sans condition). DRATS (écart au retour de l'expert)
+et `model_best.pt` (meilleur retour moyen) lisent ce retour : ils ne voient pas ces échecs.
+
+### Corrections de la v2.1 (17/11/2026)
+
+- ***Ranger*.** Le lâcher n'était pas un échec réel : le succès devient la pointe au fond du bocal, rien d'autre. La
+  politique unifiée descendait bien la pointe à 1–4 mm du fond, contre la paroi (23–27 mm de l'axe), et ne recevait
+  jamais la demande de lâcher, faite à 2 cm de la cible. Le même checkpoint, sans réentraînement, passe à 100 % et
+  99,2 %. Demander aussi le lâcher au fond a été essayé et abandonné (`11-17-2026-16-13-unified-precision`) : h y
+  tombe à 0, un pinceau encore tenu y perd `reach`, et la politique apprend à s'arrêter juste au-dessus du fond
+  (98 % → 0 % en 70 itérations).
+- ***Tremper*.** Les échecs sont des pointes à côté de la touche. `target_dist`, à l'échelle de 10 cm, ne paie presque
+  rien pour le dernier centimètre : terme `paint_precision` (poids 2, échelle 1 cm) sur la pointe, tant que la cible
+  est dans la peinture. Payé seulement là, il apprenait à ne jamais valider le trempage (la cible suivante coupe le
+  paiement) : 63 % → 1 % pour l'expert, précision en hausse. Il paie donc son maximum une fois la pointe trempée.
+- **Main vide.** Mesure (`diag_free_hand.py`, 256 épisodes, fin d'épisode) : pointe à 4–5 mm, mais axe du pinceau
+  virtuel faux de 4,7°, haut à 16–17 mm (rayon 15 mm), pour l'expert comme pour l'unifiée, dans les trois régions. Un
+  pinceau réellement tenu n'en est pas la cause : dans la main, il est à 3–4 mm et 1° de la prise standard
+  (`diag_held_pose.py`), et pinceau tenu la politique atteint le haut à 3,7 mm et l'axe à 1,6°. En forçant à 1 le bit
+  `brush_hold` observé, la même politique main vide finit à 3,5 mm et 1,5°, 100 % dans les rayons ; forcer l'angle de
+  la pince à sa valeur pinceau tenu ne change rien. C'est le bit qui fait basculer la politique sur un comportement
+  moins appris : il vaut maintenant 1 pour la main vide portée (le pinceau suivi est dans la main), le contact réel
+  restant lu par le succès et les récompenses.
+
+### Politique A v1 validée (17/11/2026)
+
+`11-17-2026-16-46-unified-precision-v2` : `Leo-Brush-SO101` repris de l'ancienne politique unifiée (itération 495),
+4 096 environnements, curriculum à son niveau maximal, 300 itérations. **`model_600` passe toutes les banques**
+(évaluation déterministe, 512 épisodes par banque) ; il est copié dans `outputs/politic_a/multi/`.
+
+| Banque | Succès | Retour / max |
+|---|---|---|
+| `grasp/jar_hand_near_grasp` · `jar_hand_anywhere` | 99,2 % · 98,0 % | 21,60 / 24 · 20,04 / 24 |
+| `carry/held_near_target` | 96,3 % | 21,04 / 24 |
+| `carry/jar_hand_anywhere` (main vide) | 100 % | 21,44 / 24 |
+| `carry/held_anywhere` · `held_in_jar` | 98,6 % · 96,3 % | 19,90 / 24 · 19,23 / 24 |
+| `carry/held_above_paint` (tremper) | 92,6 % | 49,23 / 56 |
+| `stow/held_partly_in_jar` · `held_above_jar` | 100 % · 99,6 % | 20,19 / 25 · 19,90 / 25 |
+
+Mission (256 épisodes par banque) : **64,5 % et 57,8 %** de missions complètes (1,6 % et 0,4 % avant), sous les 80 %
+visés. La rupture reste *tremper* en chaîne (61–68 % des épisodes passent l'étape, contre 92,6 % depuis sa banque), et
+56–57 % des épisodes finissent pinceau lâché.
+
+Restent :
+- **Interférence du trempage** : après l'itération 600, `held_in_jar` et `held_anywhere` déclinent en entraînement
+  (90 % → 30 % à l'itération 775) : les épisodes de trempage, aux retours deux fois plus grands, dominent la
+  normalisation des avantages de *porter*. L'expert *porter* affiné de la même façon (`11-17-2026-16-46-carry-precision-v2`,
+  PPO simple) s'est dégradé plus vite, son écart-type d'action passant de 0,39 à 0,56 ; arrêté, `outputs/politic_a/solo/carry/`
+  n'a pas changé. `model_best.pt` (itération 573) ne passe pas *tremper* (85,4 %) : le meilleur retour ne désigne pas
+  le meilleur checkpoint.
+- **Référence de DRATS** : relevée le 17/11/2026 sur les épisodes réussis de `model_600` (*porter* 26,61 dont trempage 50,79 ; *ranger* 20,07), voir `drats.md`.
+- **Tremper en chaîne** : l'état laissé par `to_paint` n'est pas celui de `held_above_paint`, et un trempage manqué
+  finit en pinceau lâché.
+
+### Ré-entraînement avec les références des épisodes réussis (17/11/2026)
+
+Références de DRATS relevées sur les épisodes réussis de `model_600`, banques à parts égales
+(`11-17-2026-20-34-unified-references`, 512 épisodes par banque) : *saisir* 21,64 · 20,22 (référence gardée à 20,12,
+manœuvre inchangée), *porter* 21,17 · 21,44 · 19,92 · 19,72 · 50,79, soit **26,61**, *ranger* 20,16 · 19,97, soit
+**20,07**. Les échecs rapportent nettement moins (trempage 28,2, `held_in_jar` 5,5) : le retour sépare cette fois succès
+et échec.
+
+Deux runs, évaluation déterministe à 256 épisodes par banque :
+
+| Banque | Depuis zéro, `model_1000` | Reprise de `model_600`, `model_650` | `model_600` |
+|---|---|---|---|
+| *saisir* `near_grasp` · `anywhere` | 100 % · 99,6 % | 99,6 % · 99,6 % | 99,2 % · 98,0 % |
+| *porter* `held_near_target` · main vide | 85,9 % · 83,2 % | 90,2 % · 98,8 % | 96,3 % · 100 % |
+| *porter* `held_anywhere` · `held_in_jar` | 85,9 % · 80,9 % | 88,3 % · 85,2 % | 98,6 % · 96,3 % |
+| *tremper* | 20,7 % | 89,1 % | 92,6 % |
+| *ranger* | 100 % · 99,6 % | 100 % · 99,2 % | 100 % · 99,6 % |
+
+- **Depuis zéro** (`11-17-2026-20-55-unified-v21`, arrêtée à l'itération 1 000) : le curriculum de *porter* reste
+  au niveau 2,35 dès l'itération 470. Il monte sur le succès d'entraînement, bruité par l'exploration (écart-type
+  d'action 0,30), qui plafonne vers 50 % sous le seuil de 0,7 ; *tremper*, dernière banque, n'est joué que par la part
+  à parts égales. *Porter* était à 82 % d'entraînement à l'itération 450, avant l'arrivée de `held_anywhere`.
+- **Reprise** (`11-17-2026-22-11-unified-v21-finetune`, arrêtée vers l'itération 700) : même déclin que
+  l'affinage précédent, *tremper* tient (85–93 % d'entraînement) pendant que `held_anywhere` passe de 69 % à 39 % et que
+  l'écart-type d'action remonte de 0,28 à 0,30.
+
+Les références relevées ne règlent pas l'interférence du trempage sur le reste de *porter* : `model_600` reste la
+politique retenue.
+
+## 0 ter. Contrat v2.2 (18/11/2026) : trempage à part, curriculum, départ du trempage
+
+### Géométrie du trempage
+
+Mesures de `model_600` (`11-18-2026-12-08-dip-geometry`, `dip_geometry.py`, 256 épisodes déterministes), sur la
+banque `held_above_paint` puis sur l'étape `dip` de la mission :
+
+| Mesure | Banque | Mission, étape `dip` |
+|---|---|---|
+| Trempage réussi | 91,0 % | 75,6 % (des 242 épisodes qui atteignent l'étape) |
+| Hauteur de la pointe au début du trempage | 18 mm (3 à 37 mm) | 43 mm (30 à 57 mm) |
+| Pointe au plus bas sur la touche, sous le dessus de la palette | 3,2 mm (médiane) | 2,8 mm (médiane) |
+| Erreur horizontale au plus bas, médiane (95 %) | 6,1 mm (13 mm) | 6,5 mm (15 mm) |
+| Erreur radiale moyenne (vers la base −) | −1,1 mm | −1,0 mm |
+| Échecs : pointe enfoncée de | 3,6 mm, à 16 mm du centre | 2,8 mm, à 18 mm du centre |
+
+- **Pas de biais vertical** : la cible est 3,5 mm sous le dessus de la palette, la pointe y descend (fenêtre 1 à 6 mm).
+  La palette est posée sur la table (écart 0 mm), la touche de peinture est visuelle seulement (3 mm, sans
+  collision) : visuellement, la touffe s'enfonce de 6 mm dans la peinture affichée.
+- **Pas de biais horizontal** : erreurs radiale et tangentielle centrées, dispersion de 6 mm environ.
+- **Échecs** : la pointe descend à la bonne profondeur mais à côté de la touche (rayon 12 mm), et y reste plantée.
+- **Défaut de définition** : la mission enchaîne `to_paint`, qui laisse la pointe à la cible au-dessus de la peinture
+  (3 à 6 cm, `dip_lift`), et `dip` ; la banque `held_above_paint`, seul départ où le trempage s'apprend, partait de 1 à
+  4 cm. Le trempage de la mission part donc pour moitié hors de ce qui est appris : 75,6 % contre 91,0 %. La banque
+  couvre maintenant 1 à 6 cm (`BANK_SETTINGS.above_paint`), un test garde les deux plages alignées ; l'ancienne
+  banque est gardée dans le dossier du diagnostic (`held_above_paint_v21.pt`).
+
+### Avantages du trempage à part
+
+Les épisodes de trempage rapportent environ 2,5 fois le reste de *porter* (50,8 contre 20 sur les succès) : normalisés
+ensemble, ils dominent l'écart-type des avantages de *porter* et les autres banques reçoivent des avantages écrasés.
+Un quatrième groupe d'avantages, `dip`, les normalise à part ; il est lu dans un groupe d'observations `balance` qui
+n'entre dans aucun réseau, de sorte que `model_600` se charge tel quel.
+
+### Seuil du curriculum de *porter*
+
+0,5 au lieu de 0,7 (`docs/curriculum.md`) : le succès d'entraînement de *porter* oscillait entre 0,42 et 0,63 une fois
+`held_anywhere` entré, et son niveau restait à 2,35.
+
+### Reprise de `model_600` sous v2.2
+
+`11-18-2026-12-15-unified-v22-finetune` : 400 itérations depuis `model_600`, niveaux au maximum. Évaluation
+déterministe, 256 épisodes par banque, banque de trempage v2.2 (départ 1 à 6 cm) :
+
+| Banque | `model_600` | `model_700` | `model_850` | `model_999` |
+|---|---|---|---|---|
+| *saisir* `near_grasp` · `anywhere` | 100 % · 99,6 % | 99,6 % · 98,8 % | 99,6 % · 99,6 % | 99,6 % · 98,8 % |
+| *porter* `held_near_target` · main vide | 98,8 % · 100 % | 91,4 % · 97,7 % | 83,6 % · 89,8 % | 82,0 % · 93,8 % |
+| *porter* `held_anywhere` · `held_in_jar` | 97,7 % · 93,8 % | 90,2 % · 90,2 % | 67,6 % · 75,4 % | 76,6 % · 71,1 % |
+| *tremper* | 89,5 % | 69,9 % | 64,1 % | 47,7 % |
+| *ranger* | 100 % · 99,2 % | 98,8 % · 99,6 % | 98,8 % · 96,5 % | 100 % · 99,2 % |
+
+- `model_600` passe sans réapprentissage de l'ancienne banque de trempage (92,6 %) à la nouvelle (89,5 %).
+- La reprise se dégrade dès 100 itérations, *tremper* compris cette fois : la séparation des avantages n'arrête pas le
+  déclin. Une fois séparé, le trempage a le même écart-type d'avantage que le reste de *porter* (environ 1, contre
+  0,1 à 0,3 pour *saisir* et *ranger*) : ses retours plus grands n'écrasaient pas les avantages des autres banques
+  autant que supposé. L'écart-type d'action remonte de 0,28 à 0,30 comme dans la reprise v2.1 : la reprise elle-même
+  (PPO relancé sur une politique convergée, terme d'entropie) est la piste suivante.
+- `model_600` reste la politique retenue.
+
+### Run depuis zéro sous v2.2
+
+`11-18-2026-12-15-unified-v22`, arrêtée vers l'itération 1 550. Le curriculum de *porter* atteint son maximum
+(niveau 4) à l'itération 600, contre 2,35 jamais dépassé en v2.1 : le seuil de 0,5 fait entrer toutes les banques.
+Évaluation déterministe, 256 épisodes par banque :
+
+| Banque | `model_1000` | `model_1500` | v2.1 `model_1000` |
+|---|---|---|---|
+| *saisir* | 100 % · 99,6 % | 99,6 % · 99,6 % | 100 % · 99,6 % |
+| *porter* `held_near_target` · main vide | 57,8 % · 43,0 % | 49,6 % · 41,8 % | 85,9 % · 83,2 % |
+| *porter* `held_anywhere` · `held_in_jar` | 40,2 % · 37,9 % | 41,0 % · 42,6 % | 85,9 % · 80,9 % |
+| *tremper* | 18,4 % (départ 1 à 6 cm) | 0,8 % | 20,7 % (départ 1 à 4 cm) |
+| *ranger* | 100 % · 98,8 % | 100 % · 99,6 % | 100 % · 99,6 % |
+
+- *Porter* échoue de peu : distance moyenne finale 9 à 11 mm (rayon de succès 15 mm, tenu 10 pas), contre 6 à 7 mm
+  pour `model_600`, avec des retours presque égaux (20,5 à 21,2 contre 21,1 à 21,4). *Tremper* rapporte 46,3 sur 56 à
+  `model_1500` pour 0,8 % de succès.
+- La récompense ne distingue presque plus le succès de l'échec près de la cible : `target_dist` vaut 1 − tanh(d / 0,1 m),
+  soit 0,94 à 6 mm et 0,90 à 10 mm ; une fois toutes les banques entrées, la politique se contente d'un centimètre.
+  `model_600` tient sa précision des experts dont il est issu. En v2.1 la run depuis zéro, restée sur les banques
+  faciles, était plus précise sur *porter*.
+- Le seuil de 0,5 remplit son rôle (le curriculum n'est plus bloqué) mais fait entrer les banques difficiles avant que
+  la précision soit acquise. Piste : resserrer l'échelle de `target_dist` près de la cible (terme de précision à
+  courte échelle, comme `paint_precision`), plutôt que remonter le seuil.
+
 ## 1. En bref
 
 - **Le socle est sain.** Recette OmniReset (banques de départ, récompense commune, critique asymétrique),

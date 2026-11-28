@@ -72,12 +72,12 @@ qui l'ont terminée et sa durée moyenne. L'étape de rupture est celle où cett
 Mode solo, sans politique unifiée : chaque manœuvre jouée par son expert, le réseau changé à chaque passage d'étape.
 
 ```powershell
-cd dali-rl\outputs\solo
-& $py ..\..\scripts\evaluate_policy.py --task Leo-Brush-Mission-SO101 --solo .
+cd dali-rl\outputs\politic_a\solo
+& $py ..\..\..\scripts\evaluate_policy.py --task Leo-Brush-Mission-SO101 --solo .
 ```
 
-`outputs/solo/<manœuvre>/` contient un seul `model_<n>.pt` (avec `source.txt`, la run d'origine) ; le résultat est
-`outputs/solo/eval_mission_solo.json`.
+`outputs/politic_a/solo/<manœuvre>/` contient un seul `model_<n>.pt` (avec `source.txt`, la run d'origine) ; le résultat est
+`outputs/politic_a/solo/eval_mission_solo.json`.
 
 ## À surveiller
 

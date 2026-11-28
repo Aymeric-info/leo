@@ -42,12 +42,15 @@ pinceau doit être extrait du bocal sans toucher la paroi. C'est une mesure d'un
 
 ## Réglages
 
-`threshold` 0,7 · `step` 0,05 · `window` 512 épisodes · niveau initial 0 · `initial_share` 0,8. Ce sont des valeurs de départ, pas des
+`threshold` *saisir* 0,7 · *porter* 0,5 · *ranger* 0,7 · `step` 0,05 · `window` 512 épisodes · niveau initial 0 · `initial_share` 0,8. Ce sont des valeurs de départ, pas des
 valeurs réglées. Ce qu'elles font :
 
 - `threshold` : trop haut, le niveau ne quitte jamais la première banque si la politique plafonne en dessous (le succès de
   *porter* plafonnait à 63 % sur la banque `held_near_target`, donc 0,7 le bloquerait) ; trop bas, le niveau monte avant que
-  la politique soit prête. À régler par tâche si besoin, via `Curriculum/level`.
+  la politique soit prête. Réglé par manœuvre : le succès d'entraînement compte le bruit d'exploration. Dans la run
+  depuis zéro du 17/11/2026 (`11-17-2026-20-55-unified-v21`), celui de *porter* a oscillé entre 0,42 et 0,63 de
+  l'itération 500 à 950 (même `held_near_target` vers 0,5, à plus de 85 % en évaluation déterministe) : à 0,7 son
+  niveau est resté à 2,35 et le trempage, dernière banque, n'est presque jamais entré. *Porter* passe à 0,5.
 - `step` × `window` : vitesse maximale. Avec 1 024 environnements (environ 200 épisodes terminés par itération), une
   fenêtre se remplit en 2 à 3 itérations : passer d'une banque à la suivante prend au moins 20 fenêtres.
 - Le niveau n'est pas dans le checkpoint : une run reprise (`--resume`) repart du niveau `initial_level`. Pour reprendre

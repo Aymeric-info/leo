@@ -17,6 +17,7 @@ les banques de départ et la configuration de l'agent vivent dans `dali-rl/` (pa
 |---|---|
 | `pyproject.toml` | Package `leo`. |
 | `src/leo/brush/scene.py` | Monde du pinceau : le SO-101 (asset `SO101_CFG` d'Isaac Lab) posé sur une table, avec le pinceau comme seul objet mobile, une feuille A4, une palette et un bocal ; dimensions, pinceau en trois parties (manche, virole, touffe à contact souple, 32 g), palette à une touche de peinture noire, frottement de torsion des contacts du pinceau, capteurs de contact des deux mâchoires, modèle de contact du solveur (cône elliptique). |
+| `src/leo/brush/canvas.py` | Toile simulée, hors MuJoCo, en PyTorch pur et différentiable : fenêtre de 96 × 96 pixels de 1 mm sur la feuille, dépôt de la capsule balayée par la pointe pendant un pas (rayon fonction de l'enfoncement), opacité et charge du pinceau, peinture hors fenêtre. Testée sans simulateur (`tests/test_canvas.py`). |
 | `src/leo/brush/compound.py`, `compound_cfg.py` | Spawner d'objets faits de plusieurs formes sous un même corps rigide (pinceau, palette, bocal creux). |
 | `tests/` | Tests sans simulateur de la scène. |
 
