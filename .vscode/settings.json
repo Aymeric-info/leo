@@ -1,0 +1,5 @@
+{
+  "python.defaultInterpreterPath": "C:\\il_test\\env_isaaclab\\Scripts\\python.exe",
+  "jupyter.kernels.excludePythonEnvironments": [],
+  "notebook.defaultLanguage": "python"
+}

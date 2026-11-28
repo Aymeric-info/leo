@@ -14,7 +14,8 @@ planner choosing the next stroke, low-level RL policy turning a target stroke in
 - `dali-rl/` — RL training repo: `packages/isaacbrush` (task side: task registration and
   configs under `src/isaacbrush/tasks/<robot>/`, MDP terms in `mdp/`, reset banks in `banks/`;
   manager-based workflow, discovered by the `isaaclab` CLI through the `isaaclab.tasks` entry
-  point), `packages/dali` (learning side: agent configs), plus `scripts/`, `tools/`, `tests/`,
+  point), `packages/dali` (learning side: agent configs), `packages/orchestrator` (non-learned state machine switching
+  between policies A and B, pure Python), plus `scripts/`, `tools/`, `tests/`,
   `notebooks/`, `docs/`, `outputs/`. Tasks build on the maintained Isaac Lab tasks
   (`isaaclab_tasks.core.*`) and override only what differs.
 - `isaaclab/` — Isaac Lab 3 external project, package `leo`: the simulated world only (scenes,
@@ -44,9 +45,11 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
 - Config lives in `cfg/` (or the Isaac Lab config classes), not hard-coded in sources.
 - A package's tests run without the rest of the repo; cross-package and contract tests go in
   `dali-rl/tests/`.
-- Runs: one run = one dated, named subfolder of `dali-rl/outputs/` holding the resolved config,
-  checkpoints and logs; `outputs/` is never versioned. An ablation or test run is named as such
-  (`<date>_exp_<name>`). A diagnostic script written for one experiment lives in that run's
+- Runs: one run = one dated, named subfolder of `dali-rl/outputs/politic_<a|b>/` holding the resolved
+  config, checkpoints and logs; `outputs/` is never versioned. Experiment, ablation and test runs go in
+  `outputs/politic_<a|b>/exp/<MM-DD-YYYY-hh-mm>-<name>` (what `notebooks/launch.ipynb` creates, with its
+  readable `metrics.log`); orchestrator missions, which play A and B together, go in
+  `outputs/orchestrator/exp/<MM-DD-YYYY-hh-mm>-<name>`. A diagnostic script written for one experiment lives in that run's
   directory, never in `tools/` or `scripts/`.
 - `tools/` is not read by humans: no essay docstrings, no cross-references to other files or
   docs, no run history — a one-line "what it is" per function is enough.
@@ -66,11 +69,11 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
   PyTorch 2.11 / CUDA 13.0). Default physics backend: Newton / MuJoCo-Warp. 12 GB VRAM is below
   the documented minimum, so keep parallel-env counts and rendering settings conservative.
 - `$py = "C:\il_test\env_isaaclab\Scripts\python.exe"`; `$il = "C:\il_test\env_isaaclab\Scripts\isaaclab.exe"`.
-  - Install (once): `& $py -m pip install --no-deps -e isaaclab -e dali-rl\packages\isaacbrush -e dali-rl\packages\dali`.
-  - Tests: `& $py -m pytest` from `isaaclab/` and from `dali-rl/packages/isaacbrush/`, then
+  - Install (once): `& $py -m pip install --no-deps -e isaaclab -e dali-rl\packages\isaacbrush -e dali-rl\packages\dali -e dali-rl\packages\orchestrator`.
+  - Tests: `& $py -m pytest` from `isaaclab/` and from each package of `dali-rl/packages/`, then
     `& $py -m pytest tests` from `dali-rl/`.
   - Train: set `$env:OMNI_KIT_ACCEPT_EULA = "yes"`, `cd` into the run folder
-    `dali-rl/outputs/<date>_<name>` (logs land in `./logs/rsl_rl/<experiment>/`), then
+    `dali-rl/outputs/politic_<a|b>/exp/<MM-DD-YYYY-hh-mm>-<name>` (logs land in `./logs/rsl_rl/<experiment>/`), then
     `& $py ..\..\scripts\train.py --task Leo-Brush-Carry-SO101 --num_envs <n> --max_iterations <n> --run_name <name>`
     (same arguments as `isaaclab train --rl_library rsl_rl`, plus the early stop of `dali.early_stop`).
   - Play: `& $il play --rl_library rsl_rl --task Leo-Brush-Carry-SO101 --num_envs 16 --checkpoint <path>\model_<n>.pt --viz kit`.
