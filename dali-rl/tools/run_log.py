@@ -1,8 +1,12 @@
-"""Readable metrics log of a training run, rendered from the TensorBoard events of its RSL-RL log directory."""
+"""Readable metrics log of a training run, rendered from the TensorBoard events of its RSL-RL log directory.
+
+    python tools/run_log.py <run folder> <A|B> [status]    (re)write the metrics.log of a run folder
+"""
 
 from __future__ import annotations
 
 import fnmatch
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -215,3 +219,17 @@ class RunLog:
             models += sorted(numbered, key=lambda p: int(p.stem.split("_")[1]))[-1:]
             lines += ["", "checkpoints"] + [f"  {p.relative_to(self.run_folder)}" for p in models]
         return lines
+
+
+def main() -> None:
+    """Rewrite the metrics.log of a run folder from its latest log directory."""
+    run_folder, policy = Path(sys.argv[1]), sys.argv[2].upper()
+    status = sys.argv[3] if len(sys.argv) > 3 else None
+    log = RunLog(run_folder / "metrics.log", run_folder, policy, {"run": run_folder.name})
+    log.before = set()
+    log.refresh(status)
+    print(log.path)
+
+
+if __name__ == "__main__":
+    main()
