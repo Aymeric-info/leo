@@ -165,20 +165,22 @@ TARGET_STD = 0.1
 REACH_STD = 0.04
 """Distance scale of the grasp reward [m]."""
 
-PAINT_PRECISION_WEIGHT = 2.0
-"""Weight of the tip precision reward on a target in the paint."""
+PRECISION_WEIGHT = 1.0
+"""Weight of the target precision reward."""
 
-PAINT_PRECISION_STD = 0.01
-"""Distance scale of the tip precision reward on a target in the paint [m]."""
+PRECISION_SCALE = 1.0
+"""Scale of the target precision reward, in success radii."""
 
-
+PROGRESS_WEIGHT = 2.0
+"""Weight of the progress reward."""
 
 ##
 # Maneuver sampling
 ##
 
 EXPERT_RETURNS = {"grasp": 20.12, "carry": 26.61, "stow": 20.07}
-"""Mean return of the successful episodes of each maneuver, its banks in equal shares."""
+"""Least reference return of each maneuver in DRATS: mean return of its successful episodes, banks in equal shares,
+under the v2.2 rewards."""
 
 DRATS = {
     "temperature": 0.2,
@@ -298,9 +300,10 @@ class ManeuverRewardsCfg:
 
     target_dist = RewTerm(func=rewards.target_dist, weight=TARGET_WEIGHT, params={"std": TARGET_STD})
     reach = RewTerm(func=rewards.reach, weight=REACH_WEIGHT, params={"std": REACH_STD})
-    paint_precision = RewTerm(
-        func=rewards.paint_precision, weight=PAINT_PRECISION_WEIGHT, params={"std": PAINT_PRECISION_STD}
+    target_precision = RewTerm(
+        func=rewards.target_precision, weight=PRECISION_WEIGHT, params={"scale": PRECISION_SCALE}
     )
+    progress = RewTerm(func=rewards.progress, weight=PROGRESS_WEIGHT)
     action_rate = RewTerm(func=envs_mdp.action_rate_l2, weight=-1e-2)
     joint_vel = RewTerm(
         func=envs_mdp.joint_vel_l2,

@@ -115,12 +115,12 @@ def _env_rewarding(weights: dict[str, float]) -> SimpleNamespace:
 
 def test_the_largest_return_pays_each_positive_term_every_step_and_the_release_once_in_stow():
     env = _env_rewarding(
-        {"target_dist": 1.0, "reach": 0.5, "paint_precision": 2.0, "joint_vel": -0.1, "release": 10.0}
+        {"target_dist": 1.0, "reach": 0.5, "target_precision": 1.0, "progress": 2.0, "joint_vel": -0.1, "release": 10.0}
     )
-    assert max_return(env, ["carry"]) == pytest.approx(24.0)
-    assert max_return(env, ["stow"]) == pytest.approx(25.0)
-    # the paint term counts only for an episode that dips
-    assert max_return(env, ["carry"], dips=True) == pytest.approx(56.0)
+    assert max_return(env, ["carry"]) == pytest.approx(72.0)
+    # the precision term is paid only by the maneuvers whose success is a distance
+    assert max_return(env, ["stow"]) == pytest.approx(57.0)
+    assert max_return(env, ["grasp", "stow"]) == pytest.approx(73.0)
 
 
 def _env_playing(maneuver_ids: list[int], maneuvers: list[str]) -> SimpleNamespace:

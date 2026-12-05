@@ -20,7 +20,8 @@ from.
 It also tracks the success metric: both points within their radius of the target (the tip in the paint, for a
 target in the paint), the held flag as asked and a held brush near its standard grasp, for a number of consecutive
 control steps, on the last target of the episode; stow only asks for the tip at the bottom of the jar, the brush held
-or let go. Success is sticky over the episode and never ends it.
+or let go. Success is sticky over the episode and never ends it. The same condition, read on the current target in
+the current state, and the targets already reached are what the rewards pay for.
 
 A task with a mission plays several maneuvers in a row within one episode, without reset: once the last target of a
 step is reached, the next step starts from the state the previous one left, with its own maneuver and targets. The
@@ -222,6 +223,23 @@ def tip_in_paint(
     return over & (pressed >= depth[0]) & (pressed <= depth[1])
 
 
+def paint_error(tip_offset: torch.Tensor, radius: float, depth: tuple[float, float]) -> torch.Tensor:
+    """Distance of brush tips to their target in the paint, in units of the paint region, shape (N,).
+
+    The larger of the horizontal distance to the target over the dab radius and of the vertical distance over half
+    the depth range of :func:`tip_in_paint`; the target lies in the middle of that range, so the vertical part is
+    below 1 exactly when the depth is within it.
+
+    Args:
+        tip_offset: Target minus brush tip, shape (N, 3) [m].
+        radius: Radius of the dab [m].
+        depth: Lowest and highest depth of the tip below the palette board [m].
+    """
+    horizontal = torch.linalg.norm(tip_offset[:, :2], dim=-1) / radius
+    vertical = tip_offset[:, 2].abs() / ((depth[1] - depth[0]) / 2)
+    return torch.maximum(horizontal, vertical)
+
+
 def sample_near_targets(
     tip_w: torch.Tensor, axis: torch.Tensor, root_pos: torch.Tensor, cfg: ManeuverCommandCfg, limits: torch.Tensor
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -280,6 +298,8 @@ class ManeuverCommand(BrushReader, CommandTerm):
         if unknown or not cfg.maneuvers:
             raise ValueError(f"Unknown maneuvers {sorted(unknown)}, expected some of {MANEUVERS}.")
         check_mission(cfg.mission or [], cfg.maneuvers)
+        if not cfg.dip_depth[0] < cfg.dip_depth[1]:
+            raise ValueError(f"dip_depth must be an increasing range, got {cfg.dip_depth}.")
         self.robot: Articulation = env.scene[cfg.robot_name]
         self.brush: RigidObject = env.scene[cfg.brush_name]
         self.jar: RigidObject = env.scene[cfg.jar_name]
@@ -312,7 +332,8 @@ class ManeuverCommand(BrushReader, CommandTerm):
         self.in_paint = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         # a target in the paint reached earlier in the maneuver
         self.dipped = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
-        # targets still to draw in the episode
+        # targets of the current maneuver, and those still to draw
+        self.targets_total = torch.ones(self.num_envs, dtype=torch.long, device=self.device)
         self.targets_left = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         # brush to hold (1) or not (0), and release asked for, as of the last command update
         self.hold = torch.ones(self.num_envs, device=self.device)
@@ -452,6 +473,46 @@ class ManeuverCommand(BrushReader, CommandTerm):
         """Whether the success condition has held on the current target over the last steps, shape (N,)."""
         return self.success_counter >= self.cfg.success_steps
 
+    def targets_done(self) -> torch.Tensor:
+        """Targets of the current maneuver already reached, shape (N,)."""
+        return self.targets_total - 1 - self.targets_left
+
+    def success_radii(self) -> torch.Tensor:
+        """Distance of the top and of the tip to their target under which they count as at the target, shape (N, 2)
+        [m]; zero for a maneuver whose success is not a distance (stow)."""
+        radius = self.radii[self.maneuver_ids]
+        radius[:, 1] = torch.where(self.free_hand, self.cfg.free_hand_tip_radius, radius[:, 1])
+        return radius
+
+    def target_errors(self) -> torch.Tensor:
+        """Distance of the top and of the tip to their success region, in units of its size, shape (N, 2).
+
+        Below 1 when the point counts as at the target: the distance to the target over the success radius, or for a
+        target in the paint, the tip's :func:`paint_error`. Meaningless where the radii are zero (stow).
+        """
+        offset = self.target_offset_b()
+        errors = torch.linalg.norm(offset, dim=-1) / self.success_radii().clamp(min=1e-6)
+        paint = paint_error(offset[:, 1], self.cfg.geometry.paint_radius, self.cfg.dip_depth)
+        errors[:, 1] = torch.where(self.in_paint, paint, errors[:, 1])
+        return errors
+
+    def success_now(self) -> torch.Tensor:
+        """Whether the success condition holds on the current target in the current state, shape (N,).
+
+        Both points within their radius (the tip in the paint, for a target in the paint), the held flag as asked and
+        a held brush near its standard grasp; for stow, the tip at the bottom of the jar.
+        """
+        offset = torch.linalg.norm(self.target_offset_b(), dim=-1)
+        at_target = offset < self.success_radii()
+        # a target in the paint is reached by its tip once the tip is in the paint
+        at_target[:, 1] = torch.where(self.in_paint, self.tip_in_paint(), at_target[:, 1])
+        hold = self.hold > 0.5
+        in_grasp = ~hold | (self.grasp_gap() <= self.cfg.grasp_tolerance)
+        success = at_target.all(dim=1) & (self.brush_held() == hold) & in_grasp
+        if "stow" in self.cfg.maneuvers:
+            success = torch.where(self.plays("stow"), self.tip_at_jar_bottom(), success)
+        return success
+
     def jar_points_w(self) -> torch.Tensor:
         """Center of the jar opening and of its inner floor in the world frame, shape (N, 2, 3)."""
         root = self.jar.data.root_link_pos_w.torch
@@ -502,20 +563,9 @@ class ManeuverCommand(BrushReader, CommandTerm):
 
         offset = torch.linalg.norm(self.target_offset_b(), dim=-1)
         held = self.brush_held()
-        radius = self.radii[self.maneuver_ids]
-        # tip radius of an empty hand
-        radius[:, 1] = torch.where(self.free_hand, self.cfg.free_hand_tip_radius, radius[:, 1])
-        at_target = offset < radius
-        # a target in the paint is reached by its tip once the tip is in the paint
-        at_target[:, 1] = torch.where(self.in_paint, self.tip_in_paint(), at_target[:, 1])
-        hold = self.hold > 0.5
-        in_grasp = ~hold | (self.grasp_gap() <= self.cfg.grasp_tolerance)
-        success_now = at_target.all(dim=1) & (held == hold) & in_grasp
+        success_now = self.success_now()
         if "stow" in self.cfg.maneuvers:
-            # stow succeeds with the tip at the bottom of the jar, held or let go
-            stow = self.plays("stow")
-            success_now = torch.where(stow, self.tip_at_jar_bottom(), success_now)
-            soft = ~stow | (self.landing_speed <= self.cfg.landing_speed)
+            soft = ~self.plays("stow") | (self.landing_speed <= self.cfg.landing_speed)
             self.metrics["soft_release"][:] = soft.float()
         self.success_counter = torch.where(success_now, self.success_counter + 1, torch.zeros_like(self.success_counter))
         self.succeeded |= self.settled()
@@ -567,6 +617,7 @@ class ManeuverCommand(BrushReader, CommandTerm):
         ``None``), the hold and release commands."""
         self.success_counter[env_ids] = 0
         self.one_hot[env_ids] = torch.nn.functional.one_hot(self.maneuver_ids[env_ids], len(MANEUVERS)).float()
+        self.targets_total[env_ids] = 1
         self.targets_left[env_ids] = 0
         self.in_paint[env_ids] = False
         self.dipped[env_ids] = False
@@ -575,7 +626,8 @@ class ManeuverCommand(BrushReader, CommandTerm):
         else:
             carry = env_ids[self.plays("carry")[env_ids]]
             if len(carry) > 0:
-                self.targets_left[carry] = self._target_counts(carry) - 1
+                self.targets_total[carry] = self._target_counts(carry)
+                self.targets_left[carry] = self.targets_total[carry] - 1
                 self._resample_carry(carry)
             stow = env_ids[self.plays("stow")[env_ids]]
             if len(stow) > 0:

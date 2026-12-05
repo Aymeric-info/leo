@@ -31,13 +31,21 @@ def reach(env: ManagerBasedRLEnv, std: float, command_name: str = "maneuver") ->
     return hold * held * (1.0 - torch.tanh(command.grasp_gap() / std)) + (1.0 - hold) * (1.0 - held)
 
 
-def paint_precision(env: ManagerBasedRLEnv, std: float, command_name: str = "maneuver") -> torch.Tensor:
-    """1 - tanh(e / std) while the current target is in the paint, 1 once it has been reached in the maneuver, 0
-    otherwise, where e is the distance of the brush tip to its target."""
+def target_precision(env: ManagerBasedRLEnv, scale: float, command_name: str = "maneuver") -> torch.Tensor:
+    """1 - tanh(e / scale), where e is the larger of the distances of the brush top and tip to their success region,
+    each in units of its size (below 1 at the target); 0 for a maneuver whose success is not a distance (stow)."""
     command: ManeuverCommand = env.command_manager.get_term(command_name)
-    error = torch.linalg.norm(command.target_offset_b()[:, 1], dim=-1)
-    precision = command.in_paint.float() * (1.0 - torch.tanh(error / std))
-    return torch.where(command.dipped, torch.ones_like(precision), precision)
+    graded = (command.success_radii() > 0.0).all(dim=1)
+    error = command.target_errors().amax(dim=1)
+    return graded.float() * (1.0 - torch.tanh(error / scale))
+
+
+def progress(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:
+    """Share of the maneuver done: ``(k + s) / n``, where ``n`` is the number of targets of the maneuver, ``k`` those
+    already reached and ``s`` whether the success condition holds on the current target."""
+    command: ManeuverCommand = env.command_manager.get_term(command_name)
+    done = command.targets_done().float() + command.success_now().float()
+    return done / command.targets_total.float()
 
 
 def release(env: ManagerBasedRLEnv, command_name: str = "maneuver") -> torch.Tensor:

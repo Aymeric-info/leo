@@ -1,9 +1,12 @@
-"""Play the paint mission: the orchestrator paints the planner's canvases with the experts of policy A and policy B.
+"""Play the paint mission: the orchestrator paints the planner's canvases with policy A and policy B.
 
     python scripts/paint_mission.py --num_envs 4
     python scripts/paint_mission.py --canvases ../data/visage_steps --paint <run>/model_<n>.pt --out <folder>
     python scripts/paint_mission.py --num_envs 1 --video
     python scripts/paint_mission.py --demo --num_envs 1 --video
+
+Policy A is the single ``model_*.pt`` of ``outputs/politic_a/multi/`` for every maneuver, unless ``--grasp``,
+``--carry`` or ``--stow`` name another checkpoint (an expert of ``outputs/politic_a/solo/``, say).
 
 With ``--demo``, the demo of policy A instead of the painting: from a hand anywhere, grasp the brush in its jar, dip
 it, carry it above a random point of the sheet, stow it and park the arm, without policy B.
@@ -31,8 +34,7 @@ parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("--canvases", default=str(ROOT.parent / "data" / "visage_steps"), help="Folder of step*.png.")
 for name in ("grasp", "carry", "stow"):
     parser.add_argument(
-        f"--{name}", default=str(ROOT / "outputs" / "politic_a" / "solo" / name / "model_best.pt"),
-        help=f"Checkpoint of the {name} expert.",
+        f"--{name}", default=None, help=f"Checkpoint playing {name}, the model of outputs/politic_a/multi/ by default."
     )
 parser.add_argument(
     "--paint", default=str(ROOT / "outputs" / "politic_b" / "solo" / "paint" / "model_best.pt"), help="Policy B."
@@ -64,6 +66,14 @@ from orchestrator.sim import SimMission
 
 AGENT_TASKS = {"grasp": "Leo-Brush-Grasp-SO101", "carry": "Leo-Brush-Carry-SO101", "stow": "Leo-Brush-Stow-SO101"}
 AGENT_TASKS["paint"] = "Leo-Paint-SO101"
+
+
+def multi_checkpoint() -> Path:
+    """The single model_<iteration>.pt of outputs/politic_a/multi/, the policy A of every maneuver."""
+    found = sorted((ROOT / "outputs" / "politic_a" / "multi").glob("model_*.pt"))
+    if len(found) != 1:
+        raise SystemExit(f"Expected one model_*.pt in outputs/politic_a/multi/, found {len(found)}.")
+    return found[0].resolve()
 
 
 def load_policy(env, name: str, checkpoint: str):
@@ -100,7 +110,7 @@ if args.video:
 
 with launch_simulation(env_cfg, args):
     env = RslRlVecEnvWrapper(gym.make(TASK, cfg=env_cfg))
-    checkpoints = {"grasp": args.grasp, "carry": args.carry, "stow": args.stow}
+    checkpoints = {name: getattr(args, name) or str(multi_checkpoint()) for name in ("grasp", "carry", "stow")}
     if not args.demo:
         checkpoints["paint"] = args.paint
     policies = {name: load_policy(env, name, path) for name, path in checkpoints.items()}

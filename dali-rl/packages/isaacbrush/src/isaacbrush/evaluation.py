@@ -41,8 +41,8 @@ OUTCOMES = ("success", "final_success", "hold", "distance", "abnormal", "dropped
 ONCE_TERMS = {"release": "stow"}
 """Reward terms paid at most once per episode, and the maneuver that pays each."""
 
-PAINT_TERMS = ("paint_precision",)
-"""Reward terms paid only while the target is in the paint."""
+RADIUS_TERMS = {"target_precision": ("grasp", "carry")}
+"""Reward terms paid only by the maneuvers whose success is a distance, and those maneuvers."""
 
 
 @dataclass
@@ -93,10 +93,10 @@ def wilson_interval(successes: int, total: int, z: float = 1.96) -> tuple[float,
     return max(0.0, center - half), min(1.0, center + half)
 
 
-def max_return(env: ManagerBasedRLEnv, maneuvers: Sequence[str], dips: bool = False) -> float:
+def max_return(env: ManagerBasedRLEnv, maneuvers: Sequence[str]) -> float:
     """Upper bound of the return of an episode playing ``maneuvers``: every per-step reward term of positive weight at
-    its largest value, 1, over the whole episode, the terms of :data:`PAINT_TERMS` only when the episode ``dips``, and
-    each term of :data:`ONCE_TERMS` paid once by its maneuver."""
+    its largest value, 1, over the whole episode, the terms of :data:`RADIUS_TERMS` only when one of their maneuvers
+    is played, and each term of :data:`ONCE_TERMS` paid once by its maneuver."""
     manager = env.reward_manager
     total = 0.0
     for name in manager.active_terms:
@@ -105,8 +105,9 @@ def max_return(env: ManagerBasedRLEnv, maneuvers: Sequence[str], dips: bool = Fa
             continue
         if name in ONCE_TERMS:
             total += weight * env.step_dt if ONCE_TERMS[name] in maneuvers else 0.0
-        elif name in PAINT_TERMS:
-            total += weight * env.max_episode_length_s if dips else 0.0
+        elif name in RADIUS_TERMS:
+            paid = any(maneuver in RADIUS_TERMS[name] for maneuver in maneuvers)
+            total += weight * env.max_episode_length_s if paid else 0.0
         else:
             total += weight * env.max_episode_length_s
     return total
@@ -288,12 +289,11 @@ def play_bank(env, policy: Callable, bank: str, rounds: int, pass_rate: float | 
     returns = dict(zip(base.reward_manager.active_terms, outcomes["returns"].unbind(dim=1)))
     if mission is None:
         rate = PASS_RATE if pass_rate is None else pass_rate
-        bound = max_return(base, [bank.split("/")[0]], bank in command_cfg.paint_banks)
+        bound = max_return(base, [bank.split("/")[0]])
         return summarize(bank, *(outcomes[name] for name in OUTCOMES), rate, returns, bound)
     rate = MISSION_PASS_RATE if pass_rate is None else pass_rate
     steps = [(step.name, step.maneuver) for step in mission]
-    dips = any("paint" in step.targets for step in mission)
-    bound = max_return(base, [step.maneuver for step in mission], dips)
+    bound = max_return(base, [step.maneuver for step in mission])
     return summarize_mission(bank, steps, outcomes, base.step_dt, rate, returns, bound)
 
 
