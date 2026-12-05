@@ -1,0 +1,47 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(nvidia-smi)",
+      "Bash(nvidia-smi --query-gpu=*)",
+      "Bash(nvidia-smi --query-compute-apps=*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/il_test/env_isaaclab/Scripts/python.exe \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_context.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/il_test/env_isaaclab/Scripts/python.exe \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\" pretool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/il_test/env_isaaclab/Scripts/python.exe \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\" comments",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
