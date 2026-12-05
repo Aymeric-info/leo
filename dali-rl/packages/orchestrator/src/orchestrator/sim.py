@@ -6,8 +6,9 @@ A, started by ``set_maneuver``) and ``paint`` (the sheet canvas of policy B, sta
 callables returning one action per environment: those of A (``grasp``, ``carry``, ``stow``) read the observations
 of the environment, that of B (``paint``) the observation groups of the paint command. Each control step reads the
 state, steps every orchestrator, starts the states they enter, then acts in each environment with the policy of its
-state, the gripper kept closed while the brush must stay in the hand. A scripted state (``home``) moves the arm joint
-targets straight toward the parking pose of the robot, the gripper command kept. An environment whose mission is over
+state, the gripper kept closed while the brush must stay in the hand. The scripted states keep the arm still and open
+the gripper (``release``), or move the arm joint targets straight toward the parking pose of the robot, the gripper
+command kept (``home``). An environment whose mission is over
 keeps its arm target and its gripper command.
 """
 
@@ -229,7 +230,7 @@ class SimMission:
             None if command is None else {"a": command.maneuver, "b": "paint", "script": command.state}[command.policy]
             for command in commands
         ]
-        for name, policy in {**self.policies, "home": self._home}.items():
+        for name, policy in {**self.policies, "home": self._home, "release": self._still}.items():
             mask = torch.tensor([key == name for key in keys], device=device)
             if mask.any():
                 inputs = self.paint.observation() if name == "paint" else obs
@@ -237,7 +238,14 @@ class SimMission:
         # gripper kept closed while the brush must stay in the hand
         held = torch.tensor([command is not None and command.state in HELD_STATES for command in commands], device=device)
         actions[held, GRIPPER] = -1.0
+        # gripper opened by the scripted release
+        release = torch.tensor([command is not None and command.state == "release" for command in commands], device=device)
+        actions[release, GRIPPER] = 1.0
         return actions
+
+    def _still(self, obs) -> torch.Tensor:
+        """Action keeping the arm joint targets; the gripper command is left to the caller."""
+        return torch.zeros(self.base.num_envs, self.env.num_actions, device=self.base.device)
 
     def _home(self, obs) -> torch.Tensor:
         """Action moving the arm joint targets in a straight line toward the parking pose, at most ``home_step`` per

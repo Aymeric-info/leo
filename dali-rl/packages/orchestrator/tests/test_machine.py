@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field, replace
 
 from orchestrator.config import OrchestratorCfg
@@ -48,6 +47,9 @@ class World:
 
     def play(self, command: Command):
         self.steps += 1
+        if command.state == "release":
+            self.held = False
+            return
         if command.policy == "script":
             self.joints = tuple(j + max(min(r - j, 0.04), -0.04) for j, r in zip(self.joints, READY, strict=True))
             return
@@ -72,8 +74,6 @@ class World:
             miss = self.miss.get(command.state, 0.0)
             goal = (command.tip[0] + miss, command.tip[1], command.tip[2])
             self.tip = tuple(p + 0.3 * (g - p) for p, g in zip(self.tip, goal, strict=True))
-            if command.maneuver == "stow" and math.dist(self.tip, command.tip) < 0.02:
-                self.held = False
 
 
 def run(world: World, orchestrator: Orchestrator, max_steps: int = 20_000) -> list[Command]:
@@ -152,7 +152,7 @@ def test_brush_turned_in_the_hand_is_stowed_and_grasped_again():
     assert orchestrator.status == "done"
     names = [(t.state, t.canvas, t.outcome) for t in orchestrator.log]
     lost = names.index(("paint", 0, "lost"))
-    assert [name for name, _, _ in names[lost + 1 : lost + 6]] == ["raise", "to_jar", "stow", "grasp", "to_paint"]
+    assert [name for name, _, _ in names[lost + 1 : lost + 7]] == ["raise", "to_jar", "stow", "release", "grasp", "to_paint"]
     assert [canvas for name, canvas, _ in names if name == "paint"] == [0, 0, 1]
 
 
@@ -202,3 +202,21 @@ def test_demo_point_is_drawn_above_the_sheet():
         assert cfg.point_heights[0] <= tip[2] - SHEET[2] <= cfg.point_heights[1]
         points.add(tip)
     assert len(points) == 5
+
+
+def test_brush_resting_against_the_jar_wall_is_stowed_then_released_by_script():
+    # policy A leaves the tip at the bottom against the wall, 2.5 cm off the axis, and never opens the gripper
+    orchestrator = Orchestrator(demo_plan(), seed=3)
+    commands = run(World(miss={"stow": 0.025}), orchestrator)
+    assert orchestrator.status == "done"
+    outcomes = {transition.state: transition.outcome for transition in orchestrator.log}
+    assert outcomes["stow"] == "strict" and outcomes["release"] == "strict"
+    release = [command for command in commands if command.state == "release"]
+    assert {command.policy for command in release} == {"script"} and release[0].maneuver is None
+
+
+def test_stow_outside_the_jar_fails():
+    orchestrator = Orchestrator(demo_plan(), seed=3)
+    run(World(miss={"stow": 0.05}), orchestrator)
+    assert orchestrator.status == "aborted"
+    assert [t.outcome for t in orchestrator.log if t.state == "stow"] == ["failed", "failed"]

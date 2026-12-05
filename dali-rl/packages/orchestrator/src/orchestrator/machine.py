@@ -2,24 +2,26 @@
 
 The mission paints the planner's canvases C_1 ... C_N in order, dipping the brush in the black paint before each:
 
-    grasp -> [to_paint -> dip -> lift -> to_sheet -> paint(k)] x N -> to_jar -> stow
+    grasp -> [to_paint -> dip -> lift -> to_sheet -> paint(k)] x N -> to_jar -> stow -> release
 
-Every state but ``paint`` is played by policy A (maneuver and targets of the brush top and tip); ``paint(k)`` is played
+Every state but ``paint`` and the scripted ones is played by policy A (maneuver and targets of the brush top and tip); ``paint(k)`` is played
 by policy B, which brings the current canvas toward C_k. Each control step the machine reads the observed state, feeds
 the switch criterion of the running state (``orchestrator.guard``) and returns the command to play. Targets are fixed
 when a state is entered. A failed policy A state is played again up to ``retries`` times, then the mission aborts; a
 failed ``paint`` is followed by ``raise``, which lifts the brush off the sheet, and the mission goes on. ``to_sheet``
-brings the brush over the place where most of the paint of the next canvas still lacks.
+brings the brush over the place where most of the paint of the next canvas still lacks. ``stow`` ends once the tip
+is at the bottom of the jar, held or not, as policy A learned it; ``release`` then opens the gripper by script and
+ends once the brush is let go.
 
 A brush that looks lost for ``lost_steps`` consecutive steps while it should be held (let go; or, in ``to_sheet`` and
 ``paint``, turned in the hand away from the standard grasp) starts a recovery within a cycle: a brush still held is lifted off the sheet, carried
-over the jar, stowed and grasped again, a brush let go is grasped again, then the cycle of the canvas is played again
+over the jar, stowed, released and grasped again, a brush let go is grasped again, then the cycle of the canvas is played again
 from the canvas as it is. At most ``recoveries`` per mission; a brush lost outside the cycles, or once they are spent,
 aborts the mission.
 
 The demo of policy A plays its whole experience without reset and without policy B:
 
-    grasp -> to_paint -> dip -> lift -> to_point -> to_jar -> stow -> home
+    grasp -> to_paint -> dip -> lift -> to_point -> to_jar -> stow -> release -> home
 
 ``to_point`` carries the brush to a point drawn at random above the sheet, and ``home`` brings the arm joints back to
 their parking pose by a scripted move, not by a policy.
@@ -51,7 +53,7 @@ MANEUVERS = {
     "stow": "stow",
 }
 # states played by a scripted move
-SCRIPTED = ("home",)
+SCRIPTED = ("release", "home")
 # states that paint one canvas, in order
 CYCLE = ("to_paint", "dip", "lift", "to_sheet", "paint")
 # states that end when both brush points reach their targets
@@ -135,20 +137,21 @@ def plan(num_canvases: int) -> list[tuple[str, int | None]]:
     states: list[tuple[str, int | None]] = [("grasp", None)]
     for canvas in range(num_canvases):
         states += [(name, canvas) for name in CYCLE]
-    return states + [("to_jar", None), ("stow", None)]
+    return states + [("to_jar", None), ("stow", None), ("release", None)]
 
 
 def demo_plan() -> list[tuple[str, int | None]]:
     """States of the demo of policy A: grasp, dip, carry above the sheet, stow, then back to the parking pose."""
-    names = ("grasp", "to_paint", "dip", "lift", "to_point", "to_jar", "stow", "home")
+    names = ("grasp", "to_paint", "dip", "lift", "to_point", "to_jar", "stow", "release", "home")
     return [(name, None) for name in names]
 
 
 def recovery(state: str, canvas: int, held: bool) -> list[tuple[str, int]]:
     """States that bring a brush lost in ``state`` of the cycle of ``canvas`` back to the standard grasp, then play
-    that cycle again: lift it off the sheet, stow it and grasp it again when still held; grasp it again otherwise."""
+    that cycle again: lift it off the sheet, stow and release it and grasp it again when still held; grasp it again
+    otherwise."""
     states = [("raise", canvas)] if state == "paint" and held else []
-    states += [("to_jar", canvas), ("stow", canvas)] if held else []
+    states += [("to_jar", canvas), ("stow", canvas), ("release", canvas)] if held else []
     return states + [("grasp", canvas)] + [(name, canvas) for name in CYCLE]
 
 
@@ -274,7 +277,12 @@ class Orchestrator:
         if state == "paint":
             return observed.canvas_error
         if state == "stow":
-            return math.dist(observed.tip, self.tip)
+            # distance from the tip to the region that counts as the bottom of the jar
+            horizontal = max(math.dist(observed.tip[:2], observed.jar_bottom[:2]) - cfg.jar_inner_radius, 0.0)
+            vertical = max(observed.tip[2] - observed.jar_bottom[2] - cfg.stow_floor_height, 0.0)
+            return math.hypot(horizontal, vertical)
+        if state == "release":
+            return float(observed.held)
         if state == "dip":
             # distance from the tip to the region that counts as in the paint
             horizontal = max(math.dist(observed.tip[:2], observed.paint[:2]) - cfg.paint_radius, 0.0)
@@ -289,7 +297,7 @@ class Orchestrator:
             return observed.held
         if self.state == "paint":
             return observed.tip[2] - observed.sheet[2] >= self.cfg.raised_height
-        if self.state == "stow":
+        if self.state == "release":
             return not observed.held
         return True
 

@@ -19,7 +19,8 @@ GUARDS: dict[str, GuardCfg] = {
     "paint": GuardCfg(strict=None, soft=math.inf, stall=80, progress=0.005, budget=600),
     "raise": CARRY_GUARD,
     "to_jar": CARRY_GUARD,
-    "stow": GuardCfg(strict=0.02, soft=0.03, hold=10, stall=20, progress=0.002, budget=160),
+    "stow": GuardCfg(strict=0.0, soft=0.01, hold=10, stall=20, progress=0.002, budget=160),
+    "release": GuardCfg(strict=0.0, soft=0.0, hold=3, stall=20, progress=0.0, budget=20),
     "to_point": CARRY_GUARD,
     "home": GuardCfg(strict=0.05, soft=0.1, hold=5, stall=10, progress=0.005, budget=120),
 }
@@ -55,6 +56,10 @@ class OrchestratorCfg:
     """Tip height above the jar opening before stowing."""
     stow_height: float = 0.003
     """Tip height above the jar bottom aimed at by the stow."""
+    jar_inner_radius: float = 0.03
+    """Horizontal distance from the jar axis within which the tip is in the jar."""
+    stow_floor_height: float = 0.01
+    """Tip height above the jar bottom under which a tip in the jar is at its bottom, the brush stowed."""
     point_spread: tuple[float, float] = (0.05, 0.08)
     """Largest offset along x and y from the sheet center of the point drawn by ``to_point``."""
     point_heights: tuple[float, float] = (0.04, 0.10)
