@@ -21,7 +21,7 @@ les banques de départ et la configuration de l'agent vivent dans `dali-rl/` (pa
 | `src/leo/brush/compound.py`, `compound_cfg.py` | Spawner d'objets faits de plusieurs formes sous un même corps rigide (pinceau, palette, bocal creux). |
 | `tests/` | Tests sans simulateur de la scène. |
 
-Choix et chiffres du monde : `dali-rl/docs/brush_v0.md` ; contrat : `dali-rl/CONTRACTS.md`.
+Conception du monde : `dali-rl/docs/RL/WORLD.md` ; contrat : `dali-rl/docs/CONTRACTS.md`.
 
 ## Commandes (PowerShell)
 ```powershell
