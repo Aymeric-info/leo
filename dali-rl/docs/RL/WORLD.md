@@ -16,7 +16,8 @@ section A de `.claude/skills/run-diagnosis/references/failure-modes.md`.
 | Fichier | Contenu |
 |---|---|
 | `leo/brush/scene.py`, `compound*.py` | constantes du monde, pinceau, props, `FRICTION_CONE`, `FRICTION_IMPRATIO`, `BrushSceneCfg` ; spawner `CompoundCfg` (plusieurs formes sous un corps rigide) |
-| `tasks/so101/maneuver_env_cfg.py` | décimation, action, pince, randomisation physique, géométrie `GEOMETRY`, disposition `BANK_LAYOUT` |
+| `tasks/so101/maneuver_env_cfg.py` | décimation, action, pince, profils de randomisation (`PLANT_DR`, `RMA_DR`), géométrie `GEOMETRY`, disposition `BANK_LAYOUT` |
+| `dr/`, `cfg/dr/reference.yaml` | randomisation de domaine commune à A et B (`SIM2REAL.md`) |
 | `tasks/so101/paint_env_cfg.py` | écarts de B : masse resserrée, touffe chargée, hauteur de feuille |
 | `mdp/actions.py`, `mdp/events.py` | action cumulée `IncrementalJointPositionAction` ; `add_inertia`, `randomize_shape_friction`, `reset_table_layout` |
 | `mdp/brush.py` | deux points du pinceau, centre des pads, prise standard, passage au repère base |
@@ -158,12 +159,13 @@ quelle que soit sa masse, mais sous appui la raideur suit la masse et un pinceau
 davantage (failure-modes A6). La touffe, rigide, ne plie pas ; elle adhère à la feuille et peut faire
 pivoter le pinceau dans la prise lors d'un long contact (failure-modes A7).
 
-**Randomisation physique** (au démarrage sauf mention ; `ManeuverEventCfg`, `PaintEventCfg`) :
+**Randomisation physique** (au démarrage sauf mention), par le randomiseur de domaine commun
+(`isaacbrush/dr/`, profil `cfg/dr/reference.yaml`, [`SIM2REAL.md`](SIM2REAL.md)) ; tâches sans suffixe :
 
-| Grandeur | A | B |
+| Grandeur | A (`PLANT_DR`) | B (`PAINT_DR`) |
 |---|---|---|
 | Frottement μ de chaque forme du robot | U[0,5 ; 1] | idem |
-| Frottement μ de chaque forme du pinceau | U[0,5 ; 1] | idem, puis touffe (`TUFT_SHAPE` 0) U[0,2 ; 0,4] (`TUFT_FRICTION`) |
+| Frottement μ de chaque forme du pinceau | U[0,5 ; 1] | idem, puis touffe (`TUFT_SHAPE` 0) U[0,2 ; 0,4] (`state.tuft`) |
 | Restitution | 0 | 0 |
 | Masse du pinceau | × U[0,2 ; 2,5], 6 à 79 g | × U[0,5 ; 1,5] (`BRUSH_MASS_SCALE`), 16 à 48 g |
 | Inertie ajoutée | `add_inertia`, `BRUSH_ADDED_INERTIA`, après la masse | idem |
@@ -172,8 +174,10 @@ pivoter le pinceau dans la prise lors d'un long contact (failure-modes A7).
 - Sous Newton, un seul μ par forme, tiré en continu (`dynamic_friction_range`, `num_buckets` ignorés).
   `randomize_rigid_body_mass` remet l'inertie à l'échelle (`recompute_inertia`), d'où `add_inertia`
   après lui (A5) ; `randomize_shape_friction` ne compte que les formes de collision (A10).
-- Ne sont pas randomisés : gains, frottements et armatures des servos, retard d'action, bruit
-  d'observation (`enable_corruption = False`), géométrie du pinceau et des props.
+- Les tâches sans suffixe ne randomisent ni gains, frottements et armatures des servos, ni retard
+  d'action, ni bruit d'observation, ni géométrie du pinceau et des props. Leurs variantes `-RMA`
+  ajoutent servos, retard et zéro des codeurs, bruit des capteurs articulaires et caméra
+  ([`SIM2REAL.md`](SIM2REAL.md)).
 
 ## 9. Cinématique sans simulateur
 

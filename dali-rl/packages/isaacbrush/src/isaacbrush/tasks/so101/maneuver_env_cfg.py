@@ -6,6 +6,12 @@ maneuver trains an expert; the mission task plays the maneuvers in a row within 
 of every maneuver on a continuous sequence. All share the brush world of ``leo.brush.scene``, a joint position action with a binary
 gripper, the same observations and rewards, and differ only by the maneuver command (where the brush top and tip
 must go) and by the banks of recorded states their episodes start from.
+
+Every task randomizes its world through the domain randomizer of ``isaacbrush.dr`` (profile in its ``dr`` field). The
+tasks without suffix draw the plant of the brush and of the robot contact only; their ``-RMA`` variants draw the whole
+reference profile (servo model and interface, joint sensing, camera) and add the groups RMA reads, the columns of the
+privileged vector the proprioceptive history reveals (``rma_params``) and that history (``rma_history``), and the whole
+privileged vector for the critic (``dr_params``).
 """
 
 from dataclasses import MISSING
@@ -32,6 +38,7 @@ from leo.brush.scene import BrushSceneCfg
 from ...banks.samplers import BankSettings
 from ...mdp import events, observations, rewards, terminations
 from ...mdp.actions_cfg import IncrementalJointPositionActionCfg
+from ...dr import randomizer as dr_randomizer
 from ...mdp.maneuver_cfg import MANEUVERS, BrushGeometryCfg, ManeuverCommandCfg, MissionStepCfg
 
 RESET_BANK_DIR = Path(__file__).resolve().parents[6] / "outputs" / "politic_a" / "reset_banks"
@@ -79,6 +86,48 @@ GRIP_HOLD_ANGLE = 0.002
 
 BRUSH_ADDED_INERTIA = (3e-4, 3e-4, 3e-4)
 """Inertia added to the brush about its two transverse axes, then about its own axis [kg m^2]."""
+
+TUFT_SHAPE = 0
+"""Index of the tuft among the collision shapes of the brush."""
+
+##
+# Domain randomization
+##
+
+PLANT_DR = {
+    "profile": "reference",
+    "env": {"camera": {"enabled": False}},
+    "state": {
+        "tuft": {"enabled": False},
+        "actuators": {"enabled": False},
+        "servo": {"enabled": False},
+        "joints": {"enabled": False},
+    },
+}
+"""Domain randomization of the tasks without RMA: the reference profile reduced to the brush and robot contact."""
+
+RMA_DR = {"profile": "reference"}
+"""Domain randomization of the ``-RMA`` tasks: the whole reference profile."""
+
+RMA_HISTORY = 30
+"""Control steps of the proprioceptive history RMA's adaptation module reads."""
+
+RMA_COLUMNS = [
+    "brush_mass",
+    "brush_friction",
+    "jaw_friction",
+    "stiffness",
+    "damping",
+    "joint_friction",
+    "viscous_friction",
+    "armature",
+    "servo_latency",
+]
+"""Columns of the privileged vector RMA's extrinsics encoder reads: those the proprioceptive history reveals (not the
+camera's bias and latency, nor the encoder zero offsets, which the joints alone cannot show)."""
+
+PROPRIO_JOINTS = [*scene.ARM_JOINTS, scene.GRIPPER_JOINT]
+"""Joints of the proprioceptive frame, in order."""
 
 ##
 # Control
@@ -253,15 +302,14 @@ class ManeuverObservationsCfg:
 
     @configclass
     class PolicyCfg(ObsGroup):
-        """Observations of the actor, available on the real robot."""
+        """Observations of the actor, as the real robot reads them."""
 
         target_offset = ObsTerm(func=observations.target_offset)
         brush_hold = ObsTerm(func=observations.brush_hold)
         arm_pos = ObsTerm(func=observations.arm_pos)
         jar_pos = ObsTerm(func=observations.jar_pos)
         joint_pos = ObsTerm(
-            func=envs_mdp.joint_pos,
-            params={"asset_cfg": SceneEntityCfg("robot", joint_names=[*scene.ARM_JOINTS, scene.GRIPPER_JOINT])},
+            func=observations.joint_pos, params={"asset_cfg": SceneEntityCfg("robot", joint_names=PROPRIO_JOINTS)}
         )
         maneuver = ObsTerm(func=observations.maneuver)
         arm_vel = ObsTerm(func=observations.arm_vel)
@@ -272,8 +320,16 @@ class ManeuverObservationsCfg:
 
     @configclass
     class CriticCfg(PolicyCfg):
-        """Observations of the actor plus simulation-only quantities."""
+        """Observations of the actor as simulated, plus simulation-only quantities."""
 
+        target_offset = ObsTerm(func=observations.target_offset, params={"sensed": False})
+        arm_pos = ObsTerm(func=observations.arm_pos, params={"sensed": False})
+        jar_pos = ObsTerm(func=observations.jar_pos, params={"sensed": False})
+        joint_pos = ObsTerm(
+            func=observations.joint_pos,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=PROPRIO_JOINTS), "sensed": False},
+        )
+        arm_vel = ObsTerm(func=observations.arm_vel, params={"sensed": False})
         brush_vel = ObsTerm(func=observations.brush_vel)
         finger_forces = ObsTerm(func=observations.finger_forces)
         brush_mass = ObsTerm(func=observations.body_mass)
@@ -292,6 +348,49 @@ class ManeuverObservationsCfg:
     policy: PolicyCfg = PolicyCfg()
     critic: CriticCfg = CriticCfg()
     balance: BalanceCfg = BalanceCfg()
+
+
+@configclass
+class DomainParamsCfg(ObsGroup):
+    """Privileged vector of the domain randomization, read by the critic."""
+
+    params = ObsTerm(func=observations.domain_params)
+
+    def __post_init__(self):
+        self.enable_corruption = False
+        self.concatenate_terms = True
+
+
+@configclass
+class RmaParamsCfg(DomainParamsCfg):
+    """Columns of the privileged vector read by RMA's extrinsics encoder."""
+
+    params = ObsTerm(func=observations.domain_params, params={"columns": RMA_COLUMNS})
+
+
+@configclass
+class RmaHistoryCfg(ObsGroup):
+    """Last ``RMA_HISTORY`` proprioceptive frames, oldest first, flattened time-major: shape (N, steps x frame)."""
+
+    frame = ObsTerm(
+        func=observations.proprio_frame, params={"asset_cfg": SceneEntityCfg("robot", joint_names=PROPRIO_JOINTS)}
+    )
+
+    def __post_init__(self):
+        self.enable_corruption = False
+        self.concatenate_terms = True
+        self.history_length = RMA_HISTORY
+        self.flatten_history_dim = True
+        self.history_order = "time"
+
+
+@configclass
+class ManeuverRmaObservationsCfg(ManeuverObservationsCfg):
+    """Observations of policy A plus the groups of RMA."""
+
+    dr_params: DomainParamsCfg = DomainParamsCfg()
+    rma_params: RmaParamsCfg = RmaParamsCfg()
+    rma_history: RmaHistoryCfg = RmaHistoryCfg()
 
 
 @configclass
@@ -329,40 +428,23 @@ class ManeuverTerminationsCfg:
 
 @configclass
 class ManeuverEventCfg:
-    """Physics randomization and the banked starts, maneuver drawn first."""
+    """Domain randomization (plant at startup, the episode first at every reset), the brush's added inertia, and the
+    banked starts, maneuver drawn first."""
 
-    robot_physics_material = EventTerm(
-        func=envs_mdp.randomize_rigid_body_material,
+    domain_randomization = EventTerm(
+        func=dr_randomizer.DomainRandomizer,
         mode="startup",
         params={
-            "asset_cfg": SceneEntityCfg("robot", body_names=".*"),
-            "static_friction_range": [0.5, 1.0],
-            "dynamic_friction_range": [0.5, 1.0],
-            "restitution_range": [0.0, 0.0],
-            "num_buckets": 250,
+            "robot": "robot",
+            "brush": "object",
+            "joints": PROPRIO_JOINTS,
+            "calibrated_joints": list(scene.ARM_JOINTS),
+            "jaw_bodies": [scene.FIXED_JAW, scene.MOVING_JAW],
+            "tuft_shape": TUFT_SHAPE,
         },
     )
-    object_physics_material = EventTerm(
-        func=envs_mdp.randomize_rigid_body_material,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("object", body_names=".*"),
-            "static_friction_range": [0.5, 1.0],
-            "dynamic_friction_range": [0.5, 1.0],
-            "restitution_range": [0.0, 0.0],
-            "num_buckets": 250,
-        },
-    )
-    object_scale_mass = EventTerm(
-        func=envs_mdp.randomize_rigid_body_mass,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("object"),
-            "mass_distribution_params": [0.2, 2.5],
-            "operation": "scale",
-        },
-    )
-    # after the mass scaling, which rescales the whole inertia tensor
+    domain_randomization_episode = EventTerm(func=dr_randomizer.draw_episode, mode="reset")
+    # after the mass draw, which rescales the whole inertia tensor
     object_physics_inertia = EventTerm(
         func=events.add_inertia,
         mode="startup",
@@ -394,6 +476,9 @@ class BrushManeuverEnvCfg(ManagerBasedRLEnvCfg):
 
     drats: dict | None = None
     """DRATS draw of the maneuvers, see :data:`DRATS`; ``None`` draws them with equal probabilities."""
+
+    dr: dict = PLANT_DR
+    """Domain-randomization profile and its overrides (``isaacbrush.dr.config``)."""
 
     def __post_init__(self):
         self.decimation = CONTROL_DECIMATION
@@ -475,3 +560,40 @@ class BrushMissionEnvCfg(BrushManeuverEnvCfg):
         self.commands.maneuver.maneuvers = [name for name in MANEUVERS if name in played]
         self.commands.maneuver.mission = list(self.mission)
         self.events.reset_from_banks.params["curriculum"] = None
+
+
+##
+# RMA variants
+##
+
+
+@configclass
+class BrushRmaEnvCfg(BrushEnvCfg):
+    """Policy A on every maneuver, whole domain randomization, RMA's groups."""
+
+    observations: ManeuverRmaObservationsCfg = ManeuverRmaObservationsCfg()
+    dr: dict = RMA_DR
+
+
+@configclass
+class BrushGraspRmaEnvCfg(BrushGraspEnvCfg):
+    observations: ManeuverRmaObservationsCfg = ManeuverRmaObservationsCfg()
+    dr: dict = RMA_DR
+
+
+@configclass
+class BrushCarryRmaEnvCfg(BrushCarryEnvCfg):
+    observations: ManeuverRmaObservationsCfg = ManeuverRmaObservationsCfg()
+    dr: dict = RMA_DR
+
+
+@configclass
+class BrushStowRmaEnvCfg(BrushStowEnvCfg):
+    observations: ManeuverRmaObservationsCfg = ManeuverRmaObservationsCfg()
+    dr: dict = RMA_DR
+
+
+@configclass
+class BrushMissionRmaEnvCfg(BrushMissionEnvCfg):
+    observations: ManeuverRmaObservationsCfg = ManeuverRmaObservationsCfg()
+    dr: dict = RMA_DR

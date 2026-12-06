@@ -27,8 +27,9 @@ Enregistrement : `tasks/so101/__init__.py` (`TASKS`, `AGENT_CFGS`). Toutes héri
 que par `maneuvers` (manœuvres et banques, `MANEUVER_BANKS`) et `drats`. Contrôle à 1/10 s
 (`CONTROL_DECIMATION` 12 à 1/120 s) ; épisode de `EPISODE_LENGTH` 16 s (160 pas), tronqué sans
 terminaison. En lecture (`play_mode`) : 16 environnements, marqueurs, curriculum et DRATS coupés.
-Randomisation au démarrage (frottements, masse et inertie ajoutée du pinceau) : `ManeuverEventCfg`,
-décrite dans `WORLD.md`.
+Randomisation au démarrage (frottements, masse et inertie ajoutée du pinceau) : randomiseur de
+domaine commun, profil `PLANT_DR`, décrite dans `WORLD.md`. Chaque tâche a une variante `-RMA`
+(randomisation entière, acteur qui lit z, phase d'adaptation) : `SIM2REAL.md`.
 
 ## 2. Manœuvres et commande `maneuver`
 
@@ -426,5 +427,6 @@ manœuvre dans `outputs/politic_a/solo/<manœuvre>/` ; un modèle gardé et ses 
 | précision finale de *porter* (échelle de 10 cm, moyenne des deux points) | `target_precision` et `progress`, non encore entraînés | B5 |
 | `model_best.pt` choisi sur le retour, pas sur le succès | ouvert | E1 |
 | pinceau lâché hors du bocal : saisir n'est appris que depuis le bocal | ouvert | H6 |
-| observations exactes, sans bruit ni retard ; `brush_hold` lu des contacts | à traiter avant le transfert | — |
+| observations exactes, sans bruit ni retard | tâches `-RMA` (capteurs, caméra, servos randomisés ; `SIM2REAL.md`), sans run au-delà d'un smoke | — |
+| `brush_hold` lu des contacts | ouvert, même en `-RMA` | — |
 | le bras traîne derrière sa cible et s'affaisse sous la gravité | ouvert | A8 |

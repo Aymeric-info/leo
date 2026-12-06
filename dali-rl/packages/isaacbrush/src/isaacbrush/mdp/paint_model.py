@@ -7,8 +7,9 @@ load, observations, rewards, probability that the episode ends) follows from tha
 The state of a batch of environments is a ``TensorDict``:
 
 - ``rigid`` (29): mechanical state in the base frame, laid out by the slices below;
-- ``context`` (8): brush mass, friction of the jaws, friction of the tuft, ferrule and handle, sheet center (x, y),
-  height of the sheet surface;
+- ``context`` (8, + P): brush mass, friction of the jaws, friction of the tuft, ferrule and handle, sheet center
+  (x, y), height of the sheet surface, then the P columns of the domain randomization's privileged vector when the
+  model has them (``PaintModelCfg.domain_params``);
 - ``window`` (3): window center on the sheet surface, in the base frame;
 - ``target``, ``canvas`` (size, size): coverage to reach and coverage laid since the start of the episode;
 - ``load``, ``outside``: brush load, paint laid outside the window [pixel];
@@ -115,7 +116,9 @@ class PaintModel:
 
         ``fovea`` (2, fovea, fovea): target and canvas cropped around the tip, one pixel per canvas pixel;
         ``periphery`` (2, size / block, size / block): target and canvas of the whole window, block-averaged;
-        ``policy`` (81): actor vector of the last three steps; ``state`` (29); ``context`` (8).
+        ``policy`` (81): actor vector of the last three steps; ``state`` (29); ``context`` (8, then the privileged
+        vector when the model has one); ``rma_params``: the columns of the privileged vector RMA reads, when the model
+        names them.
         """
         cfg = self.cfg
         images = torch.stack((state["target"], state["canvas"]), dim=1)
@@ -128,13 +131,16 @@ class PaintModel:
         grid = torch.stack((cols, rows), dim=-1) / half
         fovea = torch.nn.functional.grid_sample(images, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
         periphery = torch.nn.functional.avg_pool2d(images, cfg.periphery_block)
-        return {
+        groups = {
             "fovea": fovea,
             "periphery": periphery,
             "policy": state["history"].flatten(1),
             "state": state["rigid"],
             "context": state["context"],
         }
+        if cfg.rma_params:
+            groups["rma_params"] = state["context"][:, CONTEXT_DIM:][:, list(cfg.rma_params)]
+        return groups
 
     def project(self, rigid: torch.Tensor, action: torch.Tensor, rigid_next: torch.Tensor) -> torch.Tensor:
         """Mechanical state after a step with what is known exactly put in place of its prediction.

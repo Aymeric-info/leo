@@ -303,10 +303,13 @@ fidélité moyenne (son premier décile ne distinguerait pas un succès de l'ina
 
 ## 9. Randomisation
 
-Au démarrage : frottements du robot et du pinceau dans [0,5 ; 1] (`ManeuverEventCfg`), puis celui
-de la touffe (forme `TUFT_SHAPE` = 0) tiré à nouveau dans `TUFT_FRICTION` = [0,2 ; 0,4], touffe
-chargée de peinture humide, hypothèse à étalonner sur le vrai pinceau (failure-modes A7) ; masse
-du pinceau × 0,5 à × 1,5 (`BRUSH_MASS_SCALE`) puis l'inertie ajoutée de A. Par épisode : surface de
+Par le randomiseur de domaine commun, profil `PAINT_DR` ([`SIM2REAL.md`](SIM2REAL.md)). Au
+démarrage : frottements du robot et du pinceau dans [0,5 ; 1], puis celui de la touffe (forme
+`TUFT_SHAPE` = 0) tiré à nouveau dans [0,2 ; 0,4] (`state.tuft` du profil), touffe chargée de
+peinture humide, hypothèse à étalonner sur le vrai pinceau (failure-modes A7) ; masse du pinceau
+× 0,5 à × 1,5 (`BRUSH_MASS_SCALE`) puis l'inertie ajoutée de A. Les variantes `-RMA` randomisent
+aussi servos, retard et zéro des codeurs, capteurs articulaires, et terminent `context` par le
+vecteur privilégié (`SIM2REAL.md`). Par épisode : surface de
 la feuille ± 1 mm (`SHEET_SHIFT`), r_max et A_charge × 0,8 à × 1,2 (`PaintCommandCfg.brush_scale`) ;
 prise, pose et charge initiale sont celles de l'instant enregistré.
 

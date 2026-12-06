@@ -18,6 +18,8 @@ L'**orchestrateur**, non appris, les enchaîne pour peindre les toiles que lui d
    │ docs/RL/POLICY_A.md               │  │ docs/RL/POLICY_B.md                │
    └───────────────┬───────────────────┘  └───────────────┬────────────────────┘
                    │ position articulaire cumulée (5) + pince, 10 Hz
+                   │ (variantes -RMA : z = μ(p) ou φ(historique) en entrée,     docs/RL/SIM2REAL.md
+                   │  randomisation de domaine commune : retard, zéro, capteurs, caméra, plant)
                    ▼
    SO-101, pinceau, bocal, palette, feuille (package leo, ../isaaclab)   docs/RL/WORLD.md
 ```
@@ -25,10 +27,12 @@ L'**orchestrateur**, non appris, les enchaîne pour peindre les toiles que lui d
 ## Code
 
 ```
-packages/isaacbrush/   côté tâches : enregistrement des tâches Leo-*, configs (tasks/so101/), termes MDP (mdp/),
+packages/isaacbrush/   côté tâches : enregistrement des tâches Leo-* et de leurs variantes -RMA, configs (tasks/so101/),
+                       termes MDP (mdp/), randomisation de domaine commune à A et B (dr/, profils dans cfg/dr/),
                        génération des départs (banks/), cinématique sans simulateur, évaluation
 packages/dali/         côté apprentissage : configs RSL-RL (PPO, arrêt anticipé), runner de la politique B
-                       (imagination, modèle du monde, réseaux, tampons)
+                       (imagination, modèle du monde, réseaux, tampons), RMA commun à A et B (rma.py : extrinsèques
+                       μ et φ, acteur RSL-RL de A, phase d'adaptation)
 packages/orchestrator/ la machine à états qui joue A et B ; pur Python, n'importe aucun autre package
 scripts/               points d'entrée fins : train, play, evaluate_policy, record_*, paint_mission
 tools/                 utilitaires hors chemin d'entraînement (journal metrics.log, rechargement d'un checkpoint)
@@ -65,6 +69,7 @@ docs/media/                 vidéos et images qui valent d'être gardées, même
 | `docs/CONTRACTS.md` | les interfaces figées, une ligne par interface, versionnées |
 | `docs/RL/WORLD.md` | robot, repères, fréquences, pinceau, scène, physique, cinématique |
 | `docs/RL/POLICY_A.md` · `POLICY_B.md` · `ORCHESTRATOR.md` | la conception actuelle de chaque brique, jamais l'historique |
+| `docs/RL/SIM2REAL.md` | randomisation de domaine, vecteur privilégié, RMA et export, communs à A et B |
 
 ## Dépôts voisins
 

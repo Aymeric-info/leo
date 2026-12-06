@@ -413,20 +413,31 @@ class ManeuverCommand(BrushReader, CommandTerm):
         pressed = (self.finger_forces() > self.cfg.hold_force).all(dim=1)
         return torch.where(self._env.episode_length_buf < self.cfg.hold_grace_steps, self.held_start, pressed)
 
-    def target_points_b(self) -> torch.Tensor:
-        """Top and tip targets in the base frame, shape (N, 2, 3): the standard grasp of the hand for grasp."""
-        return torch.where(self.plays("grasp")[:, None, None], self.grasp_points_b(), self.targets_b)
+    def target_points_b(self, grasp_b: torch.Tensor | None = None) -> torch.Tensor:
+        """Top and tip targets in the base frame, shape (N, 2, 3): the standard grasp of the hand for grasp.
 
-    def tracked_points_b(self) -> torch.Tensor:
+        ``grasp_b`` stands for the standard grasp points of the hand when given, shape (N, 2, 3).
+        """
+        grasp = self.grasp_points_b() if grasp_b is None else grasp_b
+        return torch.where(self.plays("grasp")[:, None, None], grasp, self.targets_b)
+
+    def tracked_points_b(self, brush_b: torch.Tensor | None = None, grasp_b: torch.Tensor | None = None) -> torch.Tensor:
         """Top and tip brought to the target, in the base frame, shape (N, 2, 3).
 
-        Those of the brush, or those of a brush in the standard grasp of an empty hand that is carried.
+        Those of the brush, or those of a brush in the standard grasp of an empty hand that is carried. ``brush_b``
+        and ``grasp_b`` stand for the brush points and the standard grasp points of the hand when given.
         """
-        return torch.where(self.free_hand[:, None, None], self.grasp_points_b(), self.brush_points_b())
+        brush = self.brush_points_b() if brush_b is None else brush_b
+        grasp = self.grasp_points_b() if grasp_b is None else grasp_b
+        return torch.where(self.free_hand[:, None, None], grasp, brush)
 
-    def target_offset_b(self) -> torch.Tensor:
-        """Target minus current position of the top and the tip, in the base frame, shape (N, 2, 3)."""
-        return self.target_points_b() - self.tracked_points_b()
+    def target_offset_b(self, brush_b: torch.Tensor | None = None, grasp_b: torch.Tensor | None = None) -> torch.Tensor:
+        """Target minus current position of the top and the tip, in the base frame, shape (N, 2, 3).
+
+        ``brush_b`` and ``grasp_b``, shape (N, 2, 3), stand for the brush points and the standard grasp points of the
+        hand when given (what the policy reads of them); the simulation's otherwise.
+        """
+        return self.target_points_b(grasp_b) - self.tracked_points_b(brush_b, grasp_b)
 
     def hold_command(self) -> torch.Tensor:
         """Whether the brush must be held (1) or not (0), as of the last command update, shape (N,).

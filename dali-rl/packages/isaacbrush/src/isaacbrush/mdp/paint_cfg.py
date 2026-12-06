@@ -85,6 +85,13 @@ class PaintModelCfg:
     success_height: float = 0.02
     """Tip height above the sheet a successful episode ends above [m]."""
 
+    domain_params: bool = False
+    """Whether the context ends with the privileged vector of the domain randomization (``isaacbrush.dr.layout``)."""
+
+    rma_params: tuple[int, ...] = ()
+    """Positions, within the privileged vector, of the columns observed as the group ``rma_params`` (RMA's extrinsics
+    encoder); no group when empty."""
+
 
 @configclass
 class PaintCommandCfg(CommandTermCfg):

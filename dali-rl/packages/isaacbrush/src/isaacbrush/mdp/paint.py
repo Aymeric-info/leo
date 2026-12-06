@@ -22,9 +22,12 @@ from isaaclab.markers import VisualizationMarkers
 
 from leo.brush.canvas import pixel_centers
 
+from ..dr.config import merged
+from ..dr.layout import Layout
+from ..dr.randomizer import randomizer
 from .brush import BrushReader
-from .events import shape_friction
-from .paint_model import ARM_TARGET, CONTEXT_DIM, RECORDED, REWARD_TERMS, RIGID_DIM, PaintModel
+from .events import body_shape_friction
+from .paint_model import ARM_TARGET, CONTEXT_DIM, JOINT_POS, JOINT_VEL, RECORDED, REWARD_TERMS, RIGID_DIM, PaintModel
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
@@ -58,13 +61,15 @@ class PaintCommand(BrushReader, CommandTerm):
 
         limits = self.robot.data.soft_joint_pos_limits.torch[0, self.arm_ids].clone()
         self.model = PaintModel(cfg.model, limits, lambda: self.state, self._recorded)
+        # width of the privileged vector the context ends with
+        self.params_dim = Layout.of(merged(env.cfg.dr)).dim if cfg.model.domain_params else 0
         size = cfg.model.canvas.size
         blank = torch.zeros(self.num_envs, size, size, device=self.device)
         zeros = torch.zeros(self.num_envs, device=self.device)
         # paint state of every environment, as of the last control step
         self.state: TensorDict = self.model.begin(
             torch.zeros(self.num_envs, RIGID_DIM, device=self.device),
-            torch.zeros(self.num_envs, CONTEXT_DIM, device=self.device),
+            torch.zeros(self.num_envs, CONTEXT_DIM + self.params_dim, device=self.device),
             torch.zeros(self.num_envs, 3, device=self.device),
             blank,
             blank.clone(),
@@ -106,10 +111,11 @@ class PaintCommand(BrushReader, CommandTerm):
         lever = points - brush.root_link_pos_w.torch[:, None, :]
         spin = brush.root_link_ang_vel_w.torch[:, None, :].expand_as(lever)
         velocity = brush.root_link_lin_vel_w.torch[:, None, :] + torch.cross(spin, lever, dim=-1)
+        dr = randomizer(self._env)
         return torch.cat(
             (
-                robot.joint_pos.torch[:, self.joint_ids],
-                robot.joint_vel.torch[:, self.joint_ids],
+                dr.joint_pos(self.joint_ids),
+                dr.joint_vel(self.joint_ids),
                 self._arm_term().target,
                 self.to_base(points).flatten(1),
                 velocity.flatten(1),
@@ -118,12 +124,16 @@ class PaintCommand(BrushReader, CommandTerm):
         )
 
     def context(self, window: torch.Tensor) -> torch.Tensor:
-        """Per-episode quantities the dynamics depends on, shape (N, 8): brush mass, friction of the jaws, of the
-        tuft, ferrule and handle (their collision shape order), sheet center and height of its surface in the base frame."""
+        """Per-episode quantities the dynamics depends on, shape (N, 8 + P): brush mass, friction of the jaws, of the
+        tuft, ferrule and handle (their collision shape order), sheet center and height of its surface in the base frame,
+        then the privileged vector of the domain randomization when the model has it."""
         mass = self.brush.data.body_mass.torch.view(self.num_envs, -1)[:, :1]
         jaws = self._friction(self.robot, self.cfg.jaw_bodies).mean(dim=1, keepdim=True)
         sheet = self.to_base(self.sheet.data.root_link_pos_w.torch)[:, :2]
-        return torch.cat((mass, jaws, self._friction(self.brush), sheet, window[:, 2:]), dim=-1)
+        parts = [mass, jaws, self._friction(self.brush), sheet, window[:, 2:]]
+        if self.params_dim:
+            parts.append(randomizer(self._env).params())
+        return torch.cat(parts, dim=-1)
 
     def sheet_window(self) -> torch.Tensor:
         """Window centered on the sheet of every environment, shape (N, 3)."""
@@ -210,11 +220,21 @@ class PaintCommand(BrushReader, CommandTerm):
             self.set_episode(env_ids, self.sheet_window()[env_ids], blank, blank, zeros + 1.0, zeros)
             return
         start = library.start(env_ids)
-        # the arm keeps the position target it had at the recorded instant
-        self._arm_term().restore(env_ids, start["rigid"][:, ARM_TARGET])
-        self.set_episode(
-            env_ids, start["window"], start["target"], start["canvas"], start["load"], start["outside"], start["rigid"]
-        )
+        rigid = self._sensed_start(env_ids, start["rigid"])
+        # the arm keeps the position target it had at the recorded instant, relative to its joints
+        self._arm_term().restore(env_ids, rigid[:, ARM_TARGET])
+        self.set_episode(env_ids, start["window"], start["target"], start["canvas"], start["load"], start["outside"], rigid)
+
+    def _sensed_start(self, env_ids: torch.Tensor, rigid: torch.Tensor) -> torch.Tensor:
+        """Recorded mechanical state of a restored start with its joints as the sensors of the new episode read them, and
+        the arm target at its recorded gap to them."""
+        dr = randomizer(self._env)
+        sensed = rigid.clone()
+        sensed[:, JOINT_POS] = dr.joint_pos(self.joint_ids)[env_ids]
+        sensed[:, JOINT_VEL] = dr.joint_vel(self.joint_ids)[env_ids]
+        arm = slice(JOINT_POS.start, JOINT_POS.start + ARM_TARGET.stop - ARM_TARGET.start)
+        sensed[:, ARM_TARGET] = sensed[:, arm] + rigid[:, ARM_TARGET] - rigid[:, arm]
+        return sensed
 
     def _update_command(self):
         # advances the paint state when no reward or termination term asked for it during the step
@@ -258,6 +278,12 @@ class PaintCommand(BrushReader, CommandTerm):
         if library is None:
             return None
         data = library.data
+        width = CONTEXT_DIM + self.params_dim
+        if data["context"].shape[1] != width:
+            raise ValueError(
+                f"Paint library context of width {data['context'].shape[1]}, the task's is {width}: record the library "
+                "with this task (scripts/record_paint_library.py --task)."
+            )
         keep = ~data["holdout"]
         return {name: data[name][keep] for name in RECORDED}
 
@@ -273,12 +299,7 @@ class PaintCommand(BrushReader, CommandTerm):
 
     def _friction(self, asset: Articulation | RigidObject, bodies: list[str] | None = None) -> torch.Tensor:
         """Friction coefficient of the collision shapes of an asset, or of some of its bodies, shape (N, shapes)."""
-        friction, collision = shape_friction(self._env, asset)
-        if bodies is not None:
-            view = asset._root_view
-            owned = {shape for name, link in zip(view.link_names, view.link_shapes) if name in bodies for shape in link}
-            collision = [shape for shape in collision if shape in owned]
-        return friction[:, collision].clone()
+        return body_shape_friction(self._env, asset, bodies)[0]
 
 
 def observation(env: ManagerBasedRLEnv, group: str, command_name: str = "paint") -> torch.Tensor:

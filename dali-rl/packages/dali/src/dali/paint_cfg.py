@@ -1,11 +1,15 @@
 """Agent configurations of the paint tasks (policy B): the imagination runner, its networks and its learning settings.
 
-The task registration names :class:`PaintRunnerCfg` by string; ``scripts/train.py`` builds the runner it names.
+The task registration names :class:`PaintRunnerCfg` by string; ``scripts/train.py`` builds the runner it names. The
+RMA variants of the ``-RMA`` tasks give the actor RMA's extrinsics encoder (phase 1), or train its adaptation module
+from a phase-1 checkpoint (phase 2, ``dali.rma.AdaptationRunner``).
 """
 
 from isaaclab.utils import configclass
 
 from isaaclab_rl.rsl_rl import RslRlBaseRunnerCfg
+
+from .rma_cfg import ADAPT, ADAPT_ITERATIONS, ADAPT_SAVE_INTERVAL, HISTORY_GROUP, PARAMS_GROUP, RMA
 
 FOVEA_ENCODER = {"channels": [16, 32, 32], "kernels": [5, 3, 3], "strides": [2, 2, 2]}
 """Convolutions of the fovea crop."""
@@ -140,3 +144,55 @@ class PaintStraightRunnerCfg(PaintRunnerCfg):
 
     max_iterations = 5000
     experiment_name = "paint_straight_so101"
+
+
+##
+# RMA
+##
+
+RMA_ACTOR_GROUPS = ["fovea", "periphery", "policy", PARAMS_GROUP, HISTORY_GROUP]
+"""Observation groups of the RMA actor: those of the paint actor, then the privileged vector and the history."""
+
+@configclass
+class RmaNetworkCfg(NetworkCfg):
+    """Image encoders, then an MLP that also reads RMA's z."""
+
+    rma: dict = RMA
+    """Settings of the extrinsics encoder (``dali.rma.Extrinsics``)."""
+
+
+@configclass
+class PaintRmaRunnerCfg(PaintRunnerCfg):
+    """Imagination runner of ``Leo-Paint-RMA-SO101``, RMA phase 1: the actor reads z; the critic and the dynamics read
+    the context, which ends with the privileged vector."""
+
+    experiment_name = "paint_rma_so101"
+    obs_groups = {"actor": RMA_ACTOR_GROUPS, "critic": ["fovea", "periphery", "policy", "state", "context"]}
+    actor_network: RmaNetworkCfg = RmaNetworkCfg()
+
+
+@configclass
+class PaintStraightRmaRunnerCfg(PaintRmaRunnerCfg):
+    """Imagination runner of ``Leo-Paint-Straight-RMA-SO101``, RMA phase 1."""
+
+    max_iterations = 5000
+    experiment_name = "paint_straight_rma_so101"
+
+
+@configclass
+class PaintRmaAdaptRunnerCfg(PaintRmaRunnerCfg):
+    """RMA phase 2 of policy B."""
+
+    class_name: str = "dali.rma:AdaptationRunner"
+    policy_class_name: str = "dali.imagination_runner:ImaginationRunner"
+    """Runner of the phase-1 policy."""
+    adapt: dict = ADAPT
+    """Settings of phase 2."""
+    experiment_name = "paint_rma_adapt_so101"
+    max_iterations = ADAPT_ITERATIONS
+    save_interval = ADAPT_SAVE_INTERVAL
+
+
+@configclass
+class PaintStraightRmaAdaptRunnerCfg(PaintRmaAdaptRunnerCfg):
+    experiment_name = "paint_straight_rma_adapt_so101"

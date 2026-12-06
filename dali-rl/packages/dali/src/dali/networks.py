@@ -2,7 +2,9 @@
 normalized by running statistics, then an MLP.
 
 Observations are dictionaries (or tensordicts) of groups: images of shape (C, H, W) and vectors of shape (D,). The
-actor is deterministic and ends with a hyperbolic tangent; the critic outputs one value.
+actor is deterministic and ends with a hyperbolic tangent; the critic outputs one value. With RMA settings, the
+privileged vector and the proprioceptive history groups go to the extrinsics encoder (``dali.rma``) instead, and its
+z joins the features, its weights in the first layer starting at zero.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from collections.abc import Mapping, Sequence
 import torch
 from torch import nn
 
+from .rma import Extrinsics, neutral_init_
 from .world_model import RunningNorm, mlp
 
 
@@ -45,6 +48,7 @@ class ObservationNet(nn.Module):
         squash: Whether the output goes through a hyperbolic tangent.
         out_bias: Initial bias of the output, one value per output, or ``None`` for zeros.
         out_scale: Factor on the initial weights of the output layer.
+        rma: Settings of RMA's extrinsics encoder (`dali.rma.Extrinsics`), or ``None``.
     """
 
     def __init__(
@@ -56,14 +60,24 @@ class ObservationNet(nn.Module):
         squash: bool = False,
         out_bias: Sequence[float] | None = None,
         out_scale: float = 1.0,
+        rma: Mapping | None = None,
     ):
         super().__init__()
+        self.extrinsics = None
+        self.rma_groups: list[str] = []
+        if rma is not None:
+            self.extrinsics = Extrinsics.from_shapes(shapes, **rma)
+            self.rma_groups = [rma["params_group"], rma["history_group"]]
+            shapes = {name: shape for name, shape in shapes.items() if name not in self.rma_groups}
         self.image_groups = [name for name in shapes if len(shapes[name]) == 3]
         self.vector_groups = [name for name in shapes if len(shapes[name]) == 1]
         self.encoders = nn.ModuleDict({name: ImageEncoder(shapes[name], **encoders[name]) for name in self.image_groups})
         self.norms = nn.ModuleDict({name: RunningNorm(shapes[name][0]) for name in self.vector_groups})
         width = sum(encoder.dim for encoder in self.encoders.values()) + sum(shapes[n][0] for n in self.vector_groups)
-        self.net = mlp([width, *hidden_dims, out_dim])
+        z_dim = self.extrinsics.z_dim if self.extrinsics is not None else 0
+        self.net = mlp([width + z_dim, *hidden_dims, out_dim])
+        if z_dim:
+            neutral_init_(self.net[0], z_dim)
         last: nn.Linear = self.net[-1]
         with torch.no_grad():
             last.weight.mul_(out_scale)
@@ -74,7 +88,7 @@ class ObservationNet(nn.Module):
 
     @property
     def groups(self) -> list[str]:
-        return self.image_groups + self.vector_groups
+        return self.image_groups + self.vector_groups + self.rma_groups
 
     @torch.no_grad()
     def update_normalization(self, obs: Mapping[str, torch.Tensor]):
@@ -85,5 +99,7 @@ class ObservationNet(nn.Module):
     def forward(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
         features = [self.encoders[name](obs[name]) for name in self.image_groups]
         features += [self.norms[name](obs[name]) for name in self.vector_groups]
+        if self.extrinsics is not None:
+            features.append(self.extrinsics(obs))
         out = self.net(torch.cat(features, dim=-1))
         return torch.tanh(out) if self.squash else out

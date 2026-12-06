@@ -4,6 +4,11 @@ The task shares the brush world of ``leo.brush.scene`` and the action of policy 
 increments and a binary gripper). Its command is a window of the sheet and the coverage to reach in it; its
 observations, rewards and lost-brush termination are those of the paint model, which the agent also receives to
 imagine with. Episodes start from recorded instants of the reference paintings of a library.
+
+The paint tasks randomize the brush plant, the loaded tuft and the robot contact; their ``-RMA`` variants draw the
+reference profile of the domain randomizer without the camera, end the context with its privileged vector (the
+dynamics depend on it) and add the groups RMA reads, ``rma_params`` and ``rma_history``. They start from a library recorded under the same
+task, whose executions carry that context.
 """
 
 from pathlib import Path
@@ -25,14 +30,20 @@ from isaaclab_tasks.core.lift import mdp as lift_mdp
 from leo.brush import scene
 from leo.brush.scene import BrushSceneCfg
 
-from ...mdp import events, paint
+from ...dr.config import merged
+from ...dr.layout import Layout
+from ...mdp import paint
 from ...mdp.paint_cfg import PaintCommandCfg, PaintModelCfg, StrokeCfg
 from .maneuver_env_cfg import (
     ARM_ACTION_SCALE,
     CONTROL_DECIMATION,
     GEOMETRY,
+    PLANT_DR,
+    RMA_COLUMNS,
+    RMA_DR,
     ManeuverActionsCfg,
     ManeuverEventCfg,
+    RmaHistoryCfg,
 )
 
 LIBRARY_DIR = Path(__file__).resolve().parents[6] / "outputs" / "politic_b" / "paint_library"
@@ -50,11 +61,15 @@ EPISODE_LENGTH = 20.0
 BRUSH_MASS_SCALE = (0.5, 1.5)
 """Range of the factor drawn at startup on the brush mass."""
 
-TUFT_SHAPE = 0
-"""Index of the tuft among the collision shapes of the brush."""
+PAINT_DR = {
+    **PLANT_DR,
+    "state": {**PLANT_DR["state"], "brush": {"mass": list(BRUSH_MASS_SCALE)}, "tuft": {"enabled": True}},
+}
+"""Domain randomization of the paint tasks: brush plant with a narrower mass, loaded tuft, robot contact."""
 
-TUFT_FRICTION = (0.2, 0.4)
-"""Range of the friction coefficient of the loaded tuft, drawn at startup."""
+PAINT_RMA_DR = {**RMA_DR, "env": {"camera": {"enabled": False}}, "state": {"brush": {"mass": list(BRUSH_MASS_SCALE)}}}
+"""Domain randomization of the ``-RMA`` paint tasks: the reference profile with the narrower brush mass, without the
+camera, which policy B's observations do not go through."""
 
 SHEET_SHIFT = 0.001
 """Largest change of the sheet surface height drawn per episode, up or down [m]."""
@@ -104,8 +119,18 @@ STROKE_PRESETS = {"default": STROKES, "straight": STRAIGHT_STROKES}
 STRAIGHT_LIBRARY = "straight"
 """Library the episodes of ``Leo-Paint-Straight-SO101`` start from."""
 
+RMA_LIBRARY = "default_rma"
+"""Library the episodes of ``Leo-Paint-RMA-SO101`` start from, recorded under that task."""
+
+STRAIGHT_RMA_LIBRARY = "straight_rma"
+"""Library the episodes of ``Leo-Paint-Straight-RMA-SO101`` start from, recorded under that task."""
+
 GROUPS = ("fovea", "periphery", "policy", "state", "context")
 """Observation groups of the paint model."""
+
+RMA_GROUPS = ("rma_params", "rma_history")
+"""Observation groups of the ``-RMA`` paint tasks read by RMA: the columns of the privileged vector it reads (from the
+paint model) and the proprioceptive history."""
 
 
 @configclass
@@ -178,17 +203,9 @@ class PaintTerminationsCfg:
 
 @configclass
 class PaintEventCfg(ManeuverEventCfg):
-    """Physics randomization of the brush tasks with a narrower brush mass and a loaded tuft, and the starts of the
-    library."""
+    """Domain randomization and added inertia of the brush tasks, and the starts of the library."""
 
     reset_from_banks = None
-
-    # after the material randomization of the brush, which draws every shape
-    tuft_friction = EventTerm(
-        func=events.randomize_shape_friction,
-        mode="startup",
-        params={"shape": TUFT_SHAPE, "friction_range": TUFT_FRICTION},
-    )
 
     reset_from_library = EventTerm(
         func="isaacbrush.mdp.paint_library:LibraryReset",
@@ -200,9 +217,6 @@ class PaintEventCfg(ManeuverEventCfg):
             "sheet_shift": SHEET_SHIFT,
         },
     )
-
-    def __post_init__(self):
-        self.object_scale_mass.params["mass_distribution_params"] = list(BRUSH_MASS_SCALE)
 
 
 @configclass
@@ -216,6 +230,9 @@ class PaintEnvCfg(ManagerBasedRLEnvCfg):
     rewards: PaintRewardsCfg = PaintRewardsCfg()
     terminations: PaintTerminationsCfg = PaintTerminationsCfg()
     events: PaintEventCfg = PaintEventCfg()
+
+    dr: dict = PAINT_DR
+    """Domain-randomization profile and its overrides (``isaacbrush.dr.config``)."""
 
     def __post_init__(self):
         self.decimation = CONTROL_DECIMATION
@@ -243,3 +260,39 @@ class PaintStraightEnvCfg(PaintEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.events.reset_from_library.params["path"] = str(LIBRARY_DIR / f"{STRAIGHT_LIBRARY}.pt")
+
+
+##
+# RMA variants
+##
+
+
+@configclass
+class PaintRmaObservationsCfg(PaintObservationsCfg):
+    """Observation groups of the paint model, its privileged vector, and the proprioceptive history."""
+
+    rma_params: ObsGroup = _group("rma_params")
+    rma_history: RmaHistoryCfg = RmaHistoryCfg()
+
+
+@configclass
+class PaintRmaEnvCfg(PaintEnvCfg):
+    """Policy B under the whole domain randomization, with RMA's groups."""
+
+    observations: PaintRmaObservationsCfg = PaintRmaObservationsCfg()
+    dr: dict = PAINT_RMA_DR
+
+    def __post_init__(self):
+        super().__post_init__()
+        columns = tuple(Layout.of(merged(self.dr)).indices(RMA_COLUMNS))
+        self.commands.paint.model = self.commands.paint.model.replace(domain_params=True, rma_params=columns)
+        self.events.reset_from_library.params["path"] = str(LIBRARY_DIR / f"{RMA_LIBRARY}.pt")
+
+
+@configclass
+class PaintStraightRmaEnvCfg(PaintRmaEnvCfg):
+    """Policy B on one straight stroke of constant depth, under the whole domain randomization, with RMA's groups."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.events.reset_from_library.params["path"] = str(LIBRARY_DIR / f"{STRAIGHT_RMA_LIBRARY}.pt")

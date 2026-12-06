@@ -1,5 +1,5 @@
 """Event terms of the brush tasks: random table layout with the brush dropped into its jar, added brush inertia,
-friction of one collision shape."""
+friction of one collision shape, and the reading of shape frictions."""
 
 from __future__ import annotations
 
@@ -64,6 +64,19 @@ def shape_friction(env: ManagerBasedEnv, asset) -> tuple[torch.Tensor, list[int]
     flags = wp.to_torch(view.get_attribute("shape_flags", model)).reshape(env.num_envs, -1)[0]
     collision = [index for index, flag in enumerate(flags.tolist()) if flag & int(ShapeFlags.COLLIDE_SHAPES)]
     return friction, collision
+
+
+def body_shape_friction(
+    env: ManagerBasedEnv, asset, bodies: list[str] | None = None
+) -> tuple[torch.Tensor, list[int]]:
+    """Friction coefficient of the collision shapes of an asset, or of those of some of its bodies, shape
+    (N, shapes), and their indices among the asset's shapes (Newton backend)."""
+    friction, collision = shape_friction(env, asset)
+    if bodies is not None:
+        view = asset._root_view
+        owned = {shape for name, link in zip(view.link_names, view.link_shapes) if name in bodies for shape in link}
+        collision = [shape for shape in collision if shape in owned]
+    return friction[:, collision].clone(), collision
 
 
 def randomize_shape_friction(

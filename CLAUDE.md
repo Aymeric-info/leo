@@ -12,9 +12,10 @@ planner choosing the next stroke, low-level RL policy turning a target stroke in
 (angle, speed, brush pressure). Folders:
 
 - `dali-rl/` — RL training repo: `packages/isaacbrush` (task side: task registration and
-  configs under `src/isaacbrush/tasks/<robot>/`, MDP terms in `mdp/`, reset banks in `banks/`;
+  configs under `src/isaacbrush/tasks/<robot>/`, MDP terms in `mdp/`, reset banks in `banks/`,
+  domain randomization common to A and B in `dr/` with its profiles in `cfg/dr/`;
   manager-based workflow, discovered by the `isaaclab` CLI through the `isaaclab.tasks` entry
-  point), `packages/dali` (learning side: agent configs), `packages/orchestrator` (non-learned state machine switching
+  point), `packages/dali` (learning side: agent configs, RMA common to A and B in `rma.py`), `packages/orchestrator` (non-learned state machine switching
   between policies A and B, pure Python), plus `scripts/`, `tools/`, `tests/`,
   `notebooks/`, `docs/`, `outputs/`. Tasks build on the maintained Isaac Lab tasks
   (`isaaclab_tasks.core.*`) and override only what differs.
@@ -55,7 +56,7 @@ One mechanism per idea; what is not used is deleted, not kept "just in case".
 - No markdown without the user's consent: propose in chat and wait; a digest, a plan or a summary
   goes in chat. A hook asks the user before any `.md` write outside `dali-rl/outputs/`.
 - `dali-rl/docs/` holds `ARCHITECTURE.md`, `CONTRACTS.md`, `RL/` (the current design of `WORLD`,
-  `POLICY_A`, `POLICY_B`, `ORCHESTRATOR`, never history), `runs/` and `media/`, nothing else. Lessons
+  `POLICY_A`, `POLICY_B`, `ORCHESTRATOR`, `SIM2REAL`, never history), `runs/` and `media/`, nothing else. Lessons
   from failures go to `.claude/skills/run-diagnosis/references/failure-modes.md`.
 - Kept models: a finished model moves by hand, on the user's approval, into
   `dali-rl/docs/runs/politic_<a|b>/DD-MM-YYYY_<Model>/`: its `model_<n>.pt` with the `run.json` and

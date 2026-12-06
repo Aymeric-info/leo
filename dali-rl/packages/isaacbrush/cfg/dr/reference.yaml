@@ -1,0 +1,51 @@
+# Domain-randomization profile of the brush tasks: every number the randomizer draws from, and only here.
+#
+# Loaded by `isaacbrush.dr.config.load` from the `dr` field of a task's environment configuration: `profile` names a
+# file of this folder (without `.yaml`) or a path to a yaml, every other key overrides the profile's key at the same
+# path and must exist in it (an unknown key is an error), e.g.
+#   {"profile": "reference", "state": {"brush": {"mass": [0.5, 1.5]}}}
+#
+# Two halves, the two halves of the privileged vector RMA's extrinsics encoder reads (`isaacbrush.dr.layout`):
+#   env    the world around the arm: the camera that sees the brush and the props
+#   state  the arm and its brush: brush and robot contact, servo model, servo interface, joint sensing
+# Each group has its own `enabled`. A disabled group leaves the world nominal and has NO column in the vector: a
+# policy is tied to the groups it was trained with, and enabling another one means retraining RMA.
+#
+# Conventions: a pair [lo, hi] is drawn uniformly. The groups marked "startup" are drawn once per environment when the
+# simulation starts (the physics backend takes these properties only then), the others per environment at every
+# episode start. A "scale" multiplies the asset's nominal value; a single number named "± x" is drawn uniformly in
+# [-x, x]. Units are SI unless the key says so (_ms, _mm, _rad). "(est.)" marks a number not yet measured on the real
+# SO-101. What each number does: dali-rl/docs/RL/SIM2REAL.md.
+
+env:
+  camera:                         # what the cameras see: brush top and tip, jar (policy A's actor)
+    enabled: true
+    bias_mm: 5.0                  # ± per axis, per episode: extrinsic calibration error, common to every point seen (est.)
+    noise_mm: 2.0                 # white, per point, axis and step (est.)
+    latency_ms: [30.0, 120.0]     # capture-to-observation delay, per episode, fractional control steps interpolated (est.)
+
+state:
+  brush:                          # startup
+    enabled: true
+    mass: [0.2, 2.5]              # scale of the brush mass, its inertia scaled with it
+    friction: [0.5, 1.0]          # friction coefficient of each collision shape of the brush
+  tuft:                           # startup, after `brush`: the loaded tuft
+    enabled: true
+    friction: [0.2, 0.4]          # friction coefficient of the tuft shape (wet paint, est.)
+  contact:                        # startup
+    enabled: true
+    robot_friction: [0.5, 1.0]    # friction coefficient of each collision shape of the robot
+  actuators:                      # startup: the servo model (USD SysID of the STS3215, not validated on the arm)
+    enabled: true
+    stiffness: [0.8, 1.2]         # scale of each joint's PD stiffness (est.)
+    damping: [0.8, 1.2]           # scale of each joint's PD damping (est.)
+    friction: [0.8, 1.2]          # scale of each joint's friction (est.)
+    armature: [0.8, 1.2]          # scale of each joint's armature (est.)
+  servo:                          # the bus and the servo interface
+    enabled: true
+    latency_ms: [0.0, 25.0]       # delay of a new position target, rounded to physics steps, per episode (est.)
+    calibration_rad: 0.02         # ± per arm joint, per episode: encoder zero error, read = true + offset (est.)
+  joints:                         # joint sensing, per step
+    enabled: true
+    position_noise_rad: 0.0015    # white, one encoder step of 4096 per turn
+    velocity_noise: 0.02          # rad/s, white (est.)

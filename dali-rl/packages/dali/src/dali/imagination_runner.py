@@ -93,12 +93,19 @@ class ImaginationRunner:
         num = state.batch_size[0]
         self.actor_groups = train_cfg["obs_groups"]["actor"]
         self.critic_groups = train_cfg["obs_groups"]["critic"]
+        # groups the task model does not observe (RMA's history) come from the environment
+        missing = [name for name in self.actor_groups + self.critic_groups if name not in obs]
+        if missing:
+            env_obs = env.get_observations()
+            obs.update({name: env_obs[name] for name in missing})
         action_dim = env.num_actions
         rigid_dim, context_dim = state["rigid"].shape[1], state["context"].shape[1]
 
         def network(cfg: dict, groups: list[str], out_dim: int, **kwargs) -> ObservationNet:
             shapes = {name: tuple(obs[name].shape[1:]) for name in groups}
-            return ObservationNet(shapes, cfg["encoders"], cfg["hidden_dims"], out_dim, **kwargs).to(device)
+            return ObservationNet(
+                shapes, cfg["encoders"], cfg["hidden_dims"], out_dim, rma=cfg.get("rma"), **kwargs
+            ).to(device)
 
         self.actor = network(
             train_cfg["actor_network"], self.actor_groups, action_dim, squash=True,
@@ -213,6 +220,11 @@ class ImaginationRunner:
             self.current_learning_iteration = loaded["iter"]
         return loaded.get("infos")
 
+    @property
+    def extrinsics(self):
+        """RMA's extrinsics encoder of the actor, or ``None``."""
+        return self.actor.extrinsics
+
     def get_inference_policy(self, device: str | None = None) -> InferencePolicy:
         """Deterministic actor, called on the observation groups of the environment."""
         self.actor.eval()
@@ -223,7 +235,7 @@ class ImaginationRunner:
     def export_policy_to_jit(self, path: str, filename: str = "policy.pt") -> None:
         """Save the actor traced on the current observations of the environment."""
         os.makedirs(path, exist_ok=True)
-        obs = self.model.observe(self.model.read())
+        obs = self.env.get_observations()
         example = {name: obs[name][:1] for name in self.actor_groups}
         try:
             traced = torch.jit.trace(self.actor.eval(), (example,), strict=False)
@@ -392,7 +404,8 @@ class ImaginationRunner:
         return {name: torch.cat((online[name], offline[name])) for name in online}
 
     def _actor_input(self, obs: dict[str, torch.Tensor]) -> torch.Tensor:
-        return self.actor({name: obs[name] for name in self.actor_groups})
+        # the task model's states hold no history: the actor of phase 1 reads the privileged vector instead
+        return self.actor({name: obs[name] for name in self.actor_groups if name in obs})
 
     def _critic_input(self, obs: dict[str, torch.Tensor]) -> torch.Tensor:
         return self.critic({name: obs[name] for name in self.critic_groups})

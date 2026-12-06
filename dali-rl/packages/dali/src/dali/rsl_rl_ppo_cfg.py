@@ -2,11 +2,17 @@
 
 Policy A on every maneuver normalizes the advantages separately for each advantage group (the maneuvers, carry split
 into the episodes that dip the brush and the others); the experts of one maneuver use plain PPO.
+
+Each configuration has an RMA variant for the ``-RMA`` tasks: the actor reads RMA's z (``dali.rma.RmaMLPModel``), the
+critic also reads the privileged vector; and an adaptation variant, which trains the adaptation module of a phase-1
+checkpoint (``dali.rma.AdaptationRunner``).
 """
 
 from isaaclab.utils import configclass
 
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+
+from .rma_cfg import ADAPT, ADAPT_ITERATIONS, ADAPT_SAVE_INTERVAL, DR_GROUP, RmaMLPModelCfg
 
 MANEUVER_HIDDEN_DIMS = [512, 256, 128, 64]
 """Hidden layers of the maneuver actor and critic."""
@@ -97,3 +103,83 @@ class CarryPPORunnerCfg(ManeuverPPORunnerCfg):
 @configclass
 class StowPPORunnerCfg(ManeuverPPORunnerCfg):
     experiment_name = "brush_stow_so101"
+
+
+##
+# RMA
+##
+
+DISTRIBUTION = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+    init_std=1.0, std_type="log", std_range=(0.001, 2.0)
+)
+"""Action distribution of the maneuver actor."""
+
+RMA_OBS_GROUPS = {"actor": ["policy"], "critic": ["critic", DR_GROUP]}
+"""Observation groups of the RMA actor (z read from its own groups) and critic."""
+
+RMA_ACTOR = RmaMLPModelCfg(
+    hidden_dims=MANEUVER_HIDDEN_DIMS, activation="elu", obs_normalization=True, distribution_cfg=DISTRIBUTION
+)
+"""Maneuver actor reading RMA's z."""
+
+
+@configclass
+class BrushRmaPPORunnerCfg(BrushPPORunnerCfg):
+    """Policy A on every maneuver, RMA phase 1: the actor reads z, the critic the privileged vector."""
+
+    experiment_name = "brush_rma_so101"
+    obs_groups = RMA_OBS_GROUPS
+    actor = RMA_ACTOR
+
+
+@configclass
+class GraspRmaPPORunnerCfg(GraspPPORunnerCfg):
+    experiment_name = "brush_grasp_rma_so101"
+    obs_groups = RMA_OBS_GROUPS
+    actor = RMA_ACTOR
+
+
+@configclass
+class CarryRmaPPORunnerCfg(CarryPPORunnerCfg):
+    experiment_name = "brush_carry_rma_so101"
+    obs_groups = RMA_OBS_GROUPS
+    actor = RMA_ACTOR
+
+
+@configclass
+class StowRmaPPORunnerCfg(StowPPORunnerCfg):
+    experiment_name = "brush_stow_rma_so101"
+    obs_groups = RMA_OBS_GROUPS
+    actor = RMA_ACTOR
+
+
+@configclass
+class BrushRmaAdaptRunnerCfg(BrushRmaPPORunnerCfg):
+    """RMA phase 2 of policy A on every maneuver."""
+
+    class_name = "dali.rma:AdaptationRunner"
+    policy_class_name: str = "OnPolicyRunner"
+    """Runner of the phase-1 policy."""
+    adapt: dict = ADAPT
+    """Settings of phase 2."""
+    experiment_name = "brush_rma_adapt_so101"
+    max_iterations = ADAPT_ITERATIONS
+    save_interval = ADAPT_SAVE_INTERVAL
+
+
+@configclass
+class GraspRmaAdaptRunnerCfg(BrushRmaAdaptRunnerCfg):
+    experiment_name = "brush_grasp_rma_adapt_so101"
+    algorithm = RslRlPpoAlgorithmCfg(**PPO)
+
+
+@configclass
+class CarryRmaAdaptRunnerCfg(BrushRmaAdaptRunnerCfg):
+    experiment_name = "brush_carry_rma_adapt_so101"
+    algorithm = RslRlPpoAlgorithmCfg(**PPO)
+
+
+@configclass
+class StowRmaAdaptRunnerCfg(BrushRmaAdaptRunnerCfg):
+    experiment_name = "brush_stow_rma_adapt_so101"
+    algorithm = RslRlPpoAlgorithmCfg(**PPO)

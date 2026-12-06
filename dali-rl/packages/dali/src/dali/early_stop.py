@@ -95,6 +95,13 @@ class EarlyStopRunner(OnPolicyRunner):
         self._logger_log = self.logger.log
         self.logger.log = self._log_and_check
 
+    @property
+    def extrinsics(self):
+        """RMA's extrinsics encoder of the actor, or ``None``."""
+        from .rma import extrinsics_of
+
+        return extrinsics_of(self.alg.get_policy())
+
     def learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False) -> None:
         try:
             super().learn(num_learning_iterations, init_at_random_ep_len)
@@ -120,15 +127,21 @@ class EarlyStopRunner(OnPolicyRunner):
             raise _Converged
 
 
+def build_runner(env: VecEnv, train_cfg: dict, log_dir: str | None = None, device: str = "cpu"):
+    """The runner a configuration dictionary names: :class:`EarlyStopRunner` for ``OnPolicyRunner``, the class
+    ``<module>:<Class>`` otherwise."""
+    name = train_cfg["class_name"]
+    if name == "OnPolicyRunner":
+        return EarlyStopRunner(env, train_cfg, log_dir=log_dir, device=device)
+    module, attribute = name.split(":")
+    return getattr(importlib.import_module(module), attribute)(env, train_cfg, log_dir=log_dir, device=device)
+
+
 def create_runner(
     env: VecEnv, agent_cfg: RslRlBaseRunnerCfg, log_dir: str | None = None
 ) -> OnPolicyRunner:
     """The dali runner for on-policy configurations, the runner named ``<module>:<Class>`` by the configuration,
     Isaac Lab's runner otherwise."""
-    if agent_cfg.class_name == "OnPolicyRunner":
-        return EarlyStopRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
-    if ":" in agent_cfg.class_name:
-        module, name = agent_cfg.class_name.split(":")
-        runner_class = getattr(importlib.import_module(module), name)
-        return runner_class(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+    if agent_cfg.class_name == "OnPolicyRunner" or ":" in agent_cfg.class_name:
+        return build_runner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     return create_rsl_rl_runner(env, agent_cfg, log_dir=log_dir)
